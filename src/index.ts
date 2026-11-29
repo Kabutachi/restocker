@@ -119,6 +119,19 @@ function itemId(raw: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** Rejects a sold_on value that is not a known channel, with a readable message instead of a foreign-key error. */
+async function channelProblem(db: D1Database, body: Record<string, unknown>): Promise<string | null> {
+  const v = body.sold_on;
+  if (v === undefined || v === null || v === "") return null;
+  const row = await db.prepare("SELECT 1 FROM channels WHERE id = ?").bind(String(v)).first();
+  return row ? null : "Unknown sales channel";
+}
+
+app.get("/api/channels", async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT id, label FROM channels ORDER BY position, label").all();
+  return c.json(results);
+});
+
 app.get("/api/items", async (c) => {
   const [items, photos] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT * FROM items ORDER BY id"),
@@ -162,6 +175,8 @@ app.patch("/api/items/:id", async (c) => {
   const clean = cleanFields(body);
   if (typeof clean === "string") return c.json({ error: clean }, 400);
   if (!clean.cols.length) return c.json({ error: "Nothing to change" }, 400);
+  const badChannel = await channelProblem(c.env.DB, body);
+  if (badChannel) return c.json({ error: badChannel }, 400);
 
   const set = clean.cols.map((col) => `${col} = ?`).join(", ");
   let sql = `UPDATE items SET ${set}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`;
@@ -187,17 +202,21 @@ app.post("/api/items/:id/sell", async (c) => {
     interest: body.interest ?? "none",
     sold_at: body.sold_at ?? new Date().toISOString().slice(0, 10),
     sell_price: body.sell_price ?? null,
+    sold_on: body.sold_on ?? null,
+    ship_cost: body.ship_cost ?? null,
   });
   if (typeof clean === "string") return c.json({ error: clean }, 400);
-  const [interest, soldAt, sellPrice] = clean.vals;
+  const badChannel = await channelProblem(c.env.DB, body);
+  if (badChannel) return c.json({ error: badChannel }, 400);
+  const [interest, soldAt, sellPrice, soldOn, shipCost] = clean.vals;
   const res = await c.env.DB.prepare(
     `UPDATE items SET
        prev_status = CASE WHEN status = 'sold' THEN prev_status ELSE status END,
-       status = 'sold', interest = ?, sold_at = ?, sell_price = ?,
+       status = 'sold', interest = ?, sold_at = ?, sell_price = ?, sold_on = ?, ship_cost = ?,
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
      WHERE id = ?`,
   )
-    .bind(interest, soldAt, sellPrice, id)
+    .bind(interest, soldAt, sellPrice, soldOn, shipCost, id)
     .run();
   if (!res.meta.changes) return c.json({ error: "Not found" }, 404);
   return c.json(await loadItem(c.env.DB, id));
@@ -208,7 +227,7 @@ app.post("/api/items/:id/unsell", async (c) => {
   if (!id) return c.json({ error: "Not found" }, 404);
   await c.env.DB.prepare(
     `UPDATE items SET status = COALESCE(prev_status, 'to_list'), prev_status = NULL,
-       sold_at = NULL, sell_price = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       sold_at = NULL, sell_price = NULL, sold_on = NULL, ship_cost = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
      WHERE id = ? AND status = 'sold'`,
   )
     .bind(id)
