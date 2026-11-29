@@ -8,8 +8,8 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 
 - **Catalogue:** photo grid with search, sorting and filters (status, buyer interest, season, material, type, colour, theme). Header totals: items for sale, list and minimum price, sold, revenue, profit.
 - **Editing with approval:** every field can be edited in the item window. **Save…** shows a "was → now" list of only the changed fields, and nothing is written until **Approve**. If the item was saved on another device in the meantime, the save is refused and the latest version is shown.
-- **Sold:** price, date (today by default) and buyer interest. The card turns grey and appears under the *Sold* filter. **Undo sale** restores the previous status.
-- **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically.
+- **Sold:** price, date (today by default), where it sold (Flohmarkt, willhaben, eBay, Kleinanzeigen, Vinted), shipping paid and buyer interest. Channel and shipping are optional; older sales show the channel as *Unknown*. The card turns grey and appears under the *Sold* filter, and the *Sold on* filter narrows sales by channel. **Undo sale** restores the previous status.
+- **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically, minus shipping paid when it is set.
 - **Vinted text:** one text box with a **Copy** button.
 - **Photos:** resized in the browser before upload (1600 px plus a 480 px thumbnail, WebP or JPEG), then stored in R2. They can be reordered and deleted.
 - **Phone layout:** two cards per row; the header scrolls away on small screens.
@@ -41,7 +41,7 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 | `src/index.ts` | Worker: login, item API, sale/undo, photo upload, `/img/*` |
 | `src/auth.ts` | Password check and signed session cookie |
 | `src/items.ts` | Editable fields and their validation |
-| `migrations/0001_init.sql` | D1 schema |
+| `migrations/` | D1 schema (`0001_init.sql`), sales channels and shipping (`0002_sold_on.sql`) |
 | `public/` | Frontend: `index.html`, `app.js`, `style.css`, `login.html` |
 | `scripts/import.mjs` | One-time import from the original catalogue |
 | `wrangler.jsonc` | Worker `restocker`, D1 `resale`, R2 `resale-photos`, login rate limit |

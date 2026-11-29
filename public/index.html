@@ -34,6 +34,7 @@
     <div class="row" id="g-st"><span class="lbl">Status</span></div>
     <div class="row" id="g-int"><span class="lbl">Interest</span></div>
     <div class="row" id="g-when"><span class="lbl">Season</span></div>
+    <div class="row" id="g-on"><span class="lbl">Sold on</span></div>
     <details class="more">
       <summary>More filters: material, type, colour, theme ▾</summary>
       <div class="rows">
@@ -95,6 +96,8 @@
     <h3>Mark as sold</h3>
     <label class="f"><span>Sell price (€)</span><input id="s-price" inputmode="decimal" autocomplete="off"></label>
     <label class="f"><span>Date</span><input id="s-date" type="date" required></label>
+    <label class="f"><span>Sold on</span><select id="s-on"></select></label>
+    <label class="f"><span>Shipping paid (€, optional)</span><input id="s-ship" inputmode="decimal" autocomplete="off"></label>
     <label class="f"><span>Buyer interest</span><select id="s-int"></select></label>
     <p class="err" id="sellerr" hidden></p>
     <div class="btns">

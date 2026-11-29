@@ -15,6 +15,7 @@ const FIELDS: Record<string, { col: string; kind: Kind; values?: readonly string
   vinted_text: { col: "vinted_text", kind: "text" },
   type: { col: "type", kind: "text" },
   sold_at: { col: "sold_at", kind: "text" },
+  sold_on: { col: "sold_on", kind: "text" }, // channel id; checked against the channels table in index.ts
   season: { col: "season", kind: "text", values: SEASONS },
   status: { col: "status", kind: "text", values: STATUSES },
   interest: { col: "interest", kind: "text", values: INTERESTS },
@@ -22,6 +23,7 @@ const FIELDS: Record<string, { col: string; kind: Kind; values?: readonly string
   min_price: { col: "min_price", kind: "num" },
   buy_price: { col: "buy_price", kind: "num" },
   sell_price: { col: "sell_price", kind: "num" },
+  ship_cost: { col: "ship_cost", kind: "num" },
   views: { col: "views", kind: "int" },
   likes: { col: "likes", kind: "int" },
   pieces: { col: "pieces", kind: "int" },
@@ -49,6 +51,7 @@ export function cleanFields(body: Record<string, unknown>): Clean | string {
       if (raw.length > 5000) return `${field} is too long`;
       if (f.values && !f.values.includes(raw)) return `${field} must be one of ${f.values.join(", ")}`;
       if (field === "sold_at" && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "sold_at must be YYYY-MM-DD";
+      if (field === "sold_on" && !/^[a-z0-9_-]{1,40}$/.test(raw)) return "sold_on must be a channel id";
       v = raw;
     } else if (f.kind === "num" || f.kind === "int") {
       const n = typeof raw === "number" ? raw : Number(String(raw).replace(",", "."));
