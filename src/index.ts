@@ -33,10 +33,20 @@ const CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+// Background removal runs in a Web Worker (public/vendor/bg-worker.js) that gets its own policy, so the page
+// keeps the strict one above. The bundled library needs 'unsafe-eval' (ndarray builds functions from strings) and
+// 'wasm-unsafe-eval', imports its runtime from blob: URLs it creates itself, and downloads its model from staticimgly.com.
+const BG_WORKER = "/vendor/bg-worker.js";
+const WORKER_CSP = [
+  "default-src 'none'",
+  "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
+  "connect-src 'self' blob: https://staticimgly.com",
+].join("; ");
+
 app.use("*", async (c, next) => {
   await next();
   const h = c.res.headers;
-  h.set("Content-Security-Policy", CSP);
+  h.set("Content-Security-Policy", new URL(c.req.url).pathname === BG_WORKER ? WORKER_CSP : CSP);
   h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   h.set("X-Content-Type-Options", "nosniff");
   h.set("Referrer-Policy", "same-origin");
@@ -238,6 +248,7 @@ app.post("/api/items/:id/unsell", async (c) => {
 
 // ---- photos ------------------------------------------------------------------
 // The browser resizes photos before upload (full ~1600px + thumbnail), so the Worker only stores them.
+// With a white background, the browser also sends "orig": the same photo before the background was removed.
 app.post("/api/items/:id/photos", async (c) => {
   const id = itemId(c.req.param("id"));
   if (!id) return c.json({ error: "Not found" }, 404);
@@ -247,8 +258,10 @@ app.post("/api/items/:id/photos", async (c) => {
   const form = await c.req.formData().catch(() => null);
   const full = form?.get("full");
   const thumb = form?.get("thumb");
+  const orig = form?.get("orig");
   if (!(full instanceof File) || !(thumb instanceof File)) return c.json({ error: "Expected full and thumb files" }, 400);
-  for (const f of [full, thumb]) {
+  if (orig != null && !(orig instanceof File)) return c.json({ error: "Expected orig to be a file" }, 400);
+  for (const f of orig ? [full, thumb, orig] : [full, thumb]) {
     if (!IMAGE_TYPES[f.type]) return c.json({ error: "Photos must be JPEG or WebP" }, 400);
     if (f.size > MAX_PHOTO_BYTES) return c.json({ error: "Photo is too large" }, 400);
   }
@@ -256,15 +269,17 @@ app.post("/api/items/:id/photos", async (c) => {
   const pid = crypto.randomUUID();
   const fullKey = `items/${id}/${pid}.${IMAGE_TYPES[full.type]}`;
   const thumbKey = `items/${id}/${pid}-t.${IMAGE_TYPES[thumb.type]}`;
+  const origKey = orig ? `items/${id}/${pid}-o.${IMAGE_TYPES[orig.type]}` : null;
   await Promise.all([
     c.env.PHOTOS.put(fullKey, full.stream(), { httpMetadata: { contentType: full.type } }),
     c.env.PHOTOS.put(thumbKey, thumb.stream(), { httpMetadata: { contentType: thumb.type } }),
+    orig && origKey && c.env.PHOTOS.put(origKey, orig.stream(), { httpMetadata: { contentType: orig.type } }),
   ]);
   await c.env.DB.prepare(
-    `INSERT INTO photos (id, item_id, r2_key, thumb_key, position)
-     VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM photos WHERE item_id = ?))`,
+    `INSERT INTO photos (id, item_id, r2_key, thumb_key, orig_key, position)
+     VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM photos WHERE item_id = ?))`,
   )
-    .bind(pid, id, fullKey, thumbKey, id)
+    .bind(pid, id, fullKey, thumbKey, origKey, id)
     .run();
   return c.json(await loadItem(c.env.DB, id), 201);
 });
@@ -287,9 +302,9 @@ app.put("/api/items/:id/photo-order", async (c) => {
 app.delete("/api/photos/:pid", async (c) => {
   const row = await c.env.DB.prepare("SELECT * FROM photos WHERE id = ?")
     .bind(c.req.param("pid"))
-    .first<{ id: string; item_id: number; r2_key: string; thumb_key: string }>();
+    .first<{ id: string; item_id: number; r2_key: string; thumb_key: string; orig_key: string | null }>();
   if (!row) return c.json({ error: "Not found" }, 404);
-  await c.env.PHOTOS.delete([row.r2_key, row.thumb_key]);
+  await c.env.PHOTOS.delete(row.orig_key ? [row.r2_key, row.thumb_key, row.orig_key] : [row.r2_key, row.thumb_key]);
   await c.env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(row.id).run();
   return c.json(await loadItem(c.env.DB, row.item_id));
 });

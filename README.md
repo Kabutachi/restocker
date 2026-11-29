@@ -12,6 +12,8 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 - **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically, minus shipping paid when it is set.
 - **Vinted text:** one text box with a **Copy** button.
 - **Photos:** resized in the browser before upload (1600 px plus a 480 px thumbnail, WebP or JPEG), then stored in R2. They can be reordered and deleted.
+- **White background (test version):** each new photo opens in a preview before upload. Switch on **White background** and the browser cuts the item out and puts it on plain white (`@imgly/background-removal`, run on the device; the first use downloads a ~44 MB model). **Approve** uploads what the preview shows, **Skip** drops the photo. With a white background the untouched photo is kept as well.
+- **Downloads:** **Download** saves the photo on screen, **Download original** the version before its background was removed, and **Download all** every photo of the item (originals included) as one zip.
 - **Phone layout:** two cards per row; the header scrolls away on small screens.
 
 ## Stack
@@ -32,6 +34,7 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 - **Everything is behind the login:** the item data, the API and the photos. Only the login page, its script, the stylesheet and the icon are public.
 - **Writes from other sites are blocked:** the SameSite cookie plus an `Origin` check on every non-GET request.
 - **Headers:** Content-Security-Policy (scripts only from this site), HSTS, `nosniff`, no framing, `noindex`, `no-store` on API responses.
+- **Background removal** runs in a Web Worker (`public/vendor/bg-worker.js`) with its own, looser policy: the bundled library needs `unsafe-eval` and WebAssembly, and downloads its model from `staticimgly.com`. The page itself keeps the strict policy. Photos are not sent anywhere for this.
 - **Input checks:** all fields are validated against an allow-list on the server. Uploads must be JPEG or WebP, at most 8 MB each.
 
 ## Project layout
@@ -43,6 +46,7 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 | `src/items.ts` | Editable fields and their validation |
 | `migrations/` | D1 schema (`0001_init.sql`), sales channels and shipping (`0002_sold_on.sql`) |
 | `public/` | Frontend: `index.html`, `app.js`, `style.css`, `login.html` |
+| `public/vendor/` | Bundled background-removal library and its worker (how to rebuild: `public/vendor/README.md`) |
 | `scripts/import.mjs` | One-time import from the original catalogue |
 | `wrangler.jsonc` | Worker `restocker`, D1 `resale`, R2 `resale-photos`, login rate limit |
 

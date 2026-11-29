@@ -91,6 +91,7 @@ export function toItem(r: Row, photos: Row[]) {
       id: p.id,
       url: "/img/" + p.r2_key,
       thumb: "/img/" + p.thumb_key,
+      orig: p.orig_key ? "/img/" + p.orig_key : null,
       position: p.position,
     })),
   };
