@@ -224,6 +224,8 @@ function showPhotos() {
   $("phl").disabled = !n || ph === 0;
   $("phr").disabled = !n || ph === n - 1;
   $("phdel").disabled = !n;
+  $("phdl").disabled = $("phdlall").disabled = !n;
+  $("phdlo").hidden = !(n && it.photos[ph].orig);
   const strip = $("strip");
   strip.innerHTML = "";
   it.photos.forEach((p, k) => {
@@ -531,7 +533,8 @@ async function decode(file) {
     }
   }
 }
-async function resize(src, maxSide, quality) {
+// Draws a photo onto a canvas no larger than maxSide on its long edge.
+function toCanvas(src, maxSide) {
   const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight;
   const s = Math.min(1, maxSide / Math.max(w0, h0));
   const cv = document.createElement("canvas");
@@ -540,35 +543,273 @@ async function resize(src, maxSide, quality) {
   const ctx = cv.getContext("2d");
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(src, 0, 0, cv.width, cv.height);
+  return cv;
+}
+async function toBlob(cv, quality) {
   const blob = (type) => new Promise((r) => cv.toBlob(r, type, quality));
   let b = await blob("image/webp");
   if (!b || b.type !== "image/webp") b = await blob("image/jpeg");
   return b;
 }
+const resize = (src, maxSide, quality) => toBlob(toCanvas(src, maxSide), quality);
+
+// ---- white background (test version) -------------------------------------------
+// @imgly/background-removal runs in the browser, in a Web Worker (public/vendor/bg-worker.js); the photo never
+// leaves the device. The first use downloads the small model (~44 MB) from BG_DATA. Keep its version in step with
+// the bundle in public/vendor.
+const BG_DATA = "https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/";
+let bgWorker = null, bgSeq = 0;
+const bgJobs = new Map();
+function bgRemove(blob, onProgress) {
+  if (!bgWorker) {
+    bgWorker = new Worker("/vendor/bg-worker.js", { type: "module" });
+    bgWorker.onmessage = ({ data }) => {
+      const job = bgJobs.get(data.id);
+      if (!job) return;
+      if (data.progress) return job.onProgress(data.progress);
+      bgJobs.delete(data.id);
+      if (data.error) job.reject(new Error(data.error));
+      else job.resolve(data.blob);
+    };
+    bgWorker.onerror = (e) => {
+      e.preventDefault();
+      for (const job of bgJobs.values()) job.reject(new Error(e.message || "Background removal could not start"));
+      bgJobs.clear();
+      bgWorker.terminate();
+      bgWorker = null;
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++bgSeq;
+    bgJobs.set(id, { resolve, reject, onProgress });
+    const config = { publicPath: BG_DATA, model: "isnet_quint8", output: { format: "image/png" }, fetchArgs: { cache: "force-cache" } };
+    bgWorker.postMessage({ id, blob, config });
+  });
+}
+async function whiteBackground(cv, onProgress) {
+  const png = await new Promise((r) => cv.toBlob(r, "image/png")); // lossless input for the model
+  const cut = await bgRemove(png, ({ key, done, total }) => { if (key.startsWith("fetch:/models/")) onProgress(done / total); });
+  const bmp = await createImageBitmap(cut);
+  const out = document.createElement("canvas");
+  out.width = cv.width;
+  out.height = cv.height;
+  const o = out.getContext("2d");
+  o.fillStyle = "#fff";
+  o.fillRect(0, 0, out.width, out.height);
+  o.drawImage(bmp, 0, 0, out.width, out.height);
+  if (bmp.close) bmp.close();
+  return out;
+}
+
+// ---- new photos: preview each one, then upload ----------------------------------
+// One photo at a time: the preview shows the photo, "White background" swaps in the cut-out,
+// Approve uploads what is shown, Skip drops this photo, Cancel drops the rest.
+let pvWhite = false; // remembered from the previous photo
+let pv = null; // { base, white, whiteJob, url, resolve }
+function pvShow(cv) {
+  if (pv.url) URL.revokeObjectURL(pv.url);
+  pv.url = null;
+  return toBlob(cv, 0.9).then((b) => {
+    if (!pv) return;
+    pv.url = URL.createObjectURL(b);
+    $("pvimg").src = pv.url;
+  });
+}
+function pvUpdate() {
+  const busy = $("pvwhite").checked && !pv.white;
+  $("pvok").disabled = busy;
+  pvShow($("pvwhite").checked && pv.white ? pv.white : pv.base);
+}
+function pvStartWhite() {
+  if (pv.white || pv.whiteJob) return;
+  const job = pv;
+  $("pvstatus").textContent = "Removing background…";
+  job.whiteJob = whiteBackground(job.base, (f) => {
+    if (pv === job && f < 1) $("pvstatus").textContent = `Downloading the background model (first time only): ${Math.round(f * 100)}%`;
+  }).then((white) => {
+    job.white = white;
+    if (pv !== job) return;
+    $("pvstatus").textContent = "";
+    pvUpdate();
+  }).catch((err) => {
+    job.whiteJob = null;
+    if (pv !== job) return;
+    $("pvstatus").textContent = "Could not remove the background: " + err.message;
+    $("pvwhite").checked = false;
+    pvUpdate();
+  });
+}
+$("pvwhite").onchange = () => {
+  pvWhite = $("pvwhite").checked;
+  if (pvWhite) pvStartWhite();
+  else if (!pv.white) $("pvstatus").textContent = "";
+  pvUpdate();
+};
+const pvDone = (answer) => { if (pv) pv.resolve(answer); };
+$("pvok").onclick = () => pvDone("ok");
+$("pvskip").onclick = () => pvDone("skip");
+$("pvcancel").onclick = () => pvDone("cancel");
+$("phprev").addEventListener("cancel", (e) => { e.preventDefault(); pvDone("cancel"); });
+
+// Resolves to "ok" | "skip" | "cancel"; pv.base and pv.white stay readable until the next photo.
+function preview(cv, i, n) {
+  return new Promise((resolve) => {
+    pv = { base: cv, white: null, whiteJob: null, url: null, resolve };
+    $("pvtitle").textContent = n > 1 ? `New photo ${i + 1} of ${n}` : "New photo";
+    $("pvstatus").textContent = "";
+    $("pvwhite").checked = pvWhite;
+    if (pvWhite) pvStartWhite();
+    pvUpdate();
+    if (!$("phprev").open) $("phprev").showModal();
+  });
+}
+
 $("addph").addEventListener("change", async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
   const id = curId;
   for (let i = 0; i < files.length; i++) {
-    $("phstatus").textContent = `Uploading ${i + 1} of ${files.length}…`;
+    let cv;
     try {
       const img = await decode(files[i]);
-      const [full, thumb] = [await resize(img, 1600, 0.82), await resize(img, 480, 0.75)];
+      cv = toCanvas(img, 1600);
       if (img.close) img.close();
+    } catch (err) {
+      toast(`Photo ${i + 1}: ${err.message}`);
+      continue;
+    }
+    const answer = await preview(cv, i, files.length);
+    if (answer === "cancel") break;
+    if (answer === "skip") continue;
+    const white = $("pvwhite").checked && pv.white;
+    $("pvok").disabled = $("pvskip").disabled = $("pvwhite").disabled = true;
+    $("pvstatus").textContent = "Uploading…";
+    try {
+      const shown = white || cv;
+      const full = await toBlob(shown, 0.82);
+      const thumb = await resize(shown, 480, 0.75);
       const fd = new FormData();
-      const ext = full.type === "image/webp" ? "webp" : "jpg";
-      fd.append("full", full, "full." + ext);
-      fd.append("thumb", thumb, "thumb." + ext);
+      const ext = (b) => (b.type === "image/webp" ? "webp" : "jpg");
+      fd.append("full", full, "full." + ext(full));
+      fd.append("thumb", thumb, "thumb." + ext(thumb));
+      if (white) {
+        const orig = await toBlob(cv, 0.82);
+        fd.append("orig", orig, "orig." + ext(orig));
+      }
       const saved = await api(`/api/items/${id}/photos`, { method: "POST", body: fd });
       byId(id).photos = saved.photos; // keep any unsaved form edits
       if (curId === id) { ph = saved.photos.length - 1; showPhotos(); }
     } catch (err) {
       toast(`Photo ${i + 1}: ${err.message}`);
+    } finally {
+      $("pvskip").disabled = $("pvwhite").disabled = false;
     }
   }
-  $("phstatus").textContent = "";
+  if (pv && pv.url) URL.revokeObjectURL(pv.url);
+  pv = null;
+  $("pvimg").removeAttribute("src");
+  if ($("phprev").open) $("phprev").close();
   render();
 });
+
+// ---- downloads -----------------------------------------------------------------
+// Files are named after the item, e.g. "barbour-jacket-2.webp" and "barbour-jacket-2-original.webp".
+function fileBase(it) {
+  const slug = String(it.name || "").normalize("NFKD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase().replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+  return slug || "item-" + it.id;
+}
+const extOf = (url) => (url.match(/\.(\w+)$/) || [, "webp"])[1];
+function saveFile(href, name) {
+  const a = Object.assign(document.createElement("a"), { href, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+function downloadPhoto(original) {
+  const it = byId(curId), p = it.photos[ph];
+  if (!p) return;
+  const url = original ? p.orig : p.url;
+  if (url) saveFile(url, `${fileBase(it)}-${ph + 1}${original ? "-original" : ""}.${extOf(url)}`);
+}
+$("phdl").onclick = () => downloadPhoto(false);
+$("phdlo").onclick = () => downloadPhoto(true);
+$("phdlall").onclick = async () => {
+  const it = byId(curId), base = fileBase(it);
+  const list = [];
+  it.photos.forEach((p, k) => {
+    list.push([p.url, `${base}-${k + 1}.${extOf(p.url)}`]);
+    if (p.orig) list.push([p.orig, `${base}-${k + 1}-original.${extOf(p.orig)}`]);
+  });
+  if (!list.length) return;
+  $("phdlall").disabled = true;
+  try {
+    const files = [];
+    for (let i = 0; i < list.length; i++) {
+      $("phstatus").textContent = `Preparing ${i + 1} of ${list.length}…`;
+      const r = await fetch(list[i][0]);
+      if (!r.ok) throw new Error(`Could not load ${list[i][1]} (${r.status})`);
+      files.push({ name: list[i][1], data: new Uint8Array(await r.arrayBuffer()) });
+    }
+    const url = URL.createObjectURL(zip(files));
+    saveFile(url, base + "-photos.zip");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    $("phstatus").textContent = "";
+    $("phdlall").disabled = false;
+  }
+};
+
+// Minimal ZIP writer, "stored" (no compression): WebP and JPEG are already compressed.
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(d) {
+  let c = 0xffffffff;
+  for (let i = 0; i < d.length; i++) c = CRC_TABLE[(c ^ d[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function zip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  const now = new Date();
+  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const head = (sig, extra) => {
+      const h = new DataView(new ArrayBuffer(extra ? 46 : 30));
+      let o = 0;
+      const u32 = (v) => { h.setUint32(o, v, true); o += 4; }, u16 = (v) => { h.setUint16(o, v, true); o += 2; };
+      u32(sig);
+      if (extra) u16(20); // version made by
+      u16(20); u16(0x0800); u16(0); u16(time); u16(date); // version, flags (UTF-8 names), stored, time, date
+      u32(crc); u32(size); u32(size); u16(name.length); u16(0);
+      if (extra) { u16(0); u16(0); u16(0); u32(0); u32(offset); }
+      return new Uint8Array(h.buffer);
+    };
+    const local = head(0x04034b50, false);
+    parts.push(local, name, f.data);
+    central.push(head(0x02014b50, true), name);
+    offset += local.length + name.length + size;
+  }
+  const cdSize = central.reduce((n, b) => n + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
 async function movePhoto(d) {
   const it = byId(curId);
   const ids = it.photos.map((p) => p.id);

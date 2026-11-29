@@ -70,10 +70,28 @@
         <button class="btn" id="phl" type="button" title="Move photo left">◀ Move</button>
         <button class="btn" id="phr" type="button" title="Move photo right">Move ▶</button>
         <button class="btn danger" id="phdel" type="button">Delete photo</button>
+        <button class="btn" id="phdl" type="button">Download</button>
+        <button class="btn" id="phdlo" type="button" title="The photo before the background was removed">Download original</button>
+        <button class="btn" id="phdlall" type="button" title="Every photo of this item, with originals, as one zip">Download all</button>
         <span class="status" id="phstatus"></span>
       </div>
     </div>
     <div class="info" id="info"></div>
+  </div>
+</dialog>
+
+<!-- new photo: preview, optional white background, approve -->
+<dialog id="phprev" class="small" aria-label="New photo">
+  <div class="pane">
+    <h3 id="pvtitle">New photo</h3>
+    <div class="pvimg"><img id="pvimg" alt="Preview of the new photo"></div>
+    <label class="pvsw"><input type="checkbox" id="pvwhite"> White background</label>
+    <p class="sub" id="pvstatus" aria-live="polite"></p>
+    <div class="btns">
+      <button class="btn" id="pvcancel" type="button">Cancel</button>
+      <button class="btn" id="pvskip" type="button">Skip</button>
+      <button class="btn pri" id="pvok" type="button">Approve</button>
+    </div>
   </div>
 </dialog>
 
