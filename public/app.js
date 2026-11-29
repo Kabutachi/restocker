@@ -14,6 +14,12 @@ const NAME = (list) => Object.fromEntries(list.map(([v, l]) => [v, l]));
 const ST_NAME = NAME(STATUS), INT_NAME = NAME(INTEREST), TYPE_NAME = NAME(TYPES), WHEN_NAME = NAME(WHEN),
   COL_NAME = NAME(COLS), TAG_NAME = NAME(TAGS);
 const INT_RANK = { none: 0, low: 1, mid: 2, high: 3 };
+// Sales channels come from the server (/api/channels) so new ones can be added without a code change.
+let CHANNELS = [];
+let ON_NAME = {};
+const NO_CHANNEL = "_none"; // filter value for sales with no channel recorded
+const onLabel = (id) => (id ? ON_NAME[id] || id : "Unknown");
+const shipOf = (x) => x.ship_cost ?? 0;
 
 // Editable fields, in form order. kind: text | long | num | int | select | picks
 const FIELDS = [
@@ -29,6 +35,8 @@ const FIELDS = [
   { k: "min_price", label: "Min price €", kind: "num", group: "Prices" },
   { k: "buy_price", label: "Bought for €", kind: "num", group: "Prices" },
   { k: "sell_price", label: "Sold for €", kind: "num", group: "Prices" },
+  { k: "sold_on", label: "Sold on", kind: "select", opts: [["", "Unknown"]], group: "Prices", soldOnly: true },
+  { k: "ship_cost", label: "Shipping paid €", kind: "num", group: "Prices", soldOnly: true },
   { k: "interest", label: "Interest", kind: "select", opts: INTEREST, group: "Buyer interest" },
   { k: "views", label: "Views", kind: "int", group: "Buyer interest" },
   { k: "likes", label: "Likes", kind: "int", group: "Buyer interest" },
@@ -73,7 +81,7 @@ let ITEMS = [];
 let view = [];
 let curId = null; // item open in the dialog
 let ph = 0; // photo index
-const sel = { st: new Set(), int: new Set(), when: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
+const sel = { st: new Set(), int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
 const byId = (id) => ITEMS.find((x) => x.id === id);
 function replaceItem(item) {
   const i = ITEMS.findIndex((x) => x.id === item.id);
@@ -117,9 +125,10 @@ function filtered() {
   const q = $("q").value.trim().toLowerCase();
   const r = ITEMS.filter((it) =>
     anyOf(sel.st, [it.status]) && anyOf(sel.int, [it.interest]) && anyOf(sel.when, [it.season]) &&
+    anyOf(sel.on, it.status === "sold" ? [it.sold_on || NO_CHANNEL] : []) &&
     anyOf(sel.mat, it.tags) && anyOf(sel.type, [it.type]) && anyOf(sel.col, it.colors) && anyOf(sel.theme, it.tags) &&
     (!q || String(it.id) === q || [it.name, it.brand, it.size, it.vinted_text, it.note, it.owner_note, it.where_sell,
-      it.colors.join(" "), TYPE_NAME[it.type]].join(" ").toLowerCase().includes(q)));
+      it.colors.join(" "), TYPE_NAME[it.type], it.sold_on && onLabel(it.sold_on)].join(" ").toLowerCase().includes(q)));
   const s = $("sort").value;
   const price = (x) => (x.status === "sold" ? x.sell_price : x.list_price) ?? 0;
   if (s === "hi") r.sort((a, b) => price(b) - price(a) || a.id - b.id);
@@ -141,7 +150,7 @@ function render() {
     `<span><b>${sale.length}</b> for sale · ${sum(sale, (x) => x.pieces)} pieces</span>` +
     `<span>List <b>${eur(sum(sale, (x) => x.list_price))}</b></span><span>Min <b>${eur(sum(sale, (x) => x.min_price))}</b></span>` +
     `<span><b>${sold.length}</b> sold · <b>${eur(sum(sold, (x) => x.sell_price))}</b></span>` +
-    (withBuy.length ? `<span>Profit <b>${eur(sum(withBuy, (x) => x.sell_price - x.buy_price))}</b> (${withBuy.length} with cost)</span>` : "") +
+    (withBuy.length ? `<span>Profit <b>${eur(sum(withBuy, (x) => x.sell_price - x.buy_price - shipOf(x)))}</b> (${withBuy.length} with cost)</span>` : "") +
     `<span><b>${nk}</b> keeping · <b>${nm}</b> maybe</span>` +
     (view.length === ITEMS.length ? "" : `<span>${view.length} of ${ITEMS.length} shown</span>`);
 
@@ -155,7 +164,8 @@ function render() {
     const thumb = it.photos[0] && it.photos[0].thumb;
     const badge = it.status === "to_list" ? "" : `<span class="st ${it.status}">${ST_NAME[it.status]}</span>`;
     const price = it.status === "sold"
-      ? `<span class="tag">${eur(it.sell_price)}</span><span class="min">${esc(it.sold_at || "")}</span>`
+      ? `<span class="tag">${eur(it.sell_price)}</span><span class="min">${esc(it.sold_at || "")}</span>` +
+        (it.sold_on ? `<span class="min">${esc(onLabel(it.sold_on))}</span>` : "")
       : `<span class="tag">${eur(it.list_price)}</span><span class="min">min ${eur(it.min_price)}</span>` +
         `<span class="when ${it.season}">${it.season === "now" ? "Now" : "Spring"}</span>`;
     const interest = it.interest !== "none"
@@ -299,13 +309,14 @@ function fill() {
   const idx = view.findIndex((x) => x.id === it.id);
   const groups = [...new Set(FIELDS.map((f) => f.group))];
   const banner = it.status === "sold"
-    ? `<div class="banner"><span>Sold <b>${eur(it.sell_price)}</b> on ${esc(it.sold_at || "?")}</span>` +
+    ? `<div class="banner"><span>Sold <b>${eur(it.sell_price)}</b> on ${esc(it.sold_at || "?")}` +
+      `${it.sold_on ? ` via <b>${esc(onLabel(it.sold_on))}</b>` : ""}</span>` +
       `<button class="btn" type="button" id="unsell">Undo sale</button></div>` : "";
   $("info").innerHTML =
     `<div class="sub">#${it.id}${idx >= 0 ? ` · ${idx + 1} of ${view.length} shown` : ""} · ${ST_NAME[it.status]}</div>` +
     `<h2>${esc(it.name)}</h2>` + banner +
     groups.map((g) => `<fieldset><legend>${esc(g)}</legend><div class="fgrid">` +
-      FIELDS.filter((f) => f.group === g).map((f) => fieldHtml(f, it)).join("") +
+      FIELDS.filter((f) => f.group === g && (!f.soldOnly || it.status === "sold")).map((f) => fieldHtml(f, it)).join("") +
       (g === "Prices" ? `<div class="money wide" id="money" style="grid-column:1/-1"></div>` : "") +
       `</div></fieldset>`).join("") +
     `<div class="savebar"><div class="btns">` +
@@ -354,8 +365,8 @@ function onEdit() {
   const v = readForm();
   const parts = [];
   if (v.buy_price != null && v.sell_price != null) {
-    const p = v.sell_price - v.buy_price;
-    parts.push(`Profit <b class="${p >= 0 ? "pos" : "neg"}">${eur(p)}</b>`);
+    const p = v.sell_price - v.buy_price - (v.ship_cost ?? 0);
+    parts.push(`Profit <b class="${p >= 0 ? "pos" : "neg"}">${eur(p)}</b>${v.ship_cost ? " after shipping" : ""}`);
   } else if (v.buy_price != null && v.list_price != null) {
     parts.push(`At list price: <b>${eur(v.list_price - v.buy_price)}</b> profit`);
   } else {
@@ -445,23 +456,41 @@ function openSell() {
   $("s-price").value = it.list_price ?? "";
   $("s-date").value = today();
   $("s-int").value = it.interest;
+  $("s-on").innerHTML = [["", "Not set"], ...CHANNELS.map((ch) => [ch.id, ch.label])]
+    .map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  $("s-on").value = guessChannel(it.where_sell);
+  $("s-ship").value = "";
   $("sellerr").hidden = true;
   $("selldlg").showModal();
 }
+// If "Sell on" names exactly one channel, start the sale dialog on it.
+function guessChannel(whereSell) {
+  const text = String(whereSell || "").toLowerCase();
+  const hits = CHANNELS.filter((ch) => text.includes(ch.label.toLowerCase()));
+  return hits.length === 1 ? hits[0].id : "";
+}
+const money = (s) => {
+  const raw = s.trim().replace(",", ".");
+  return raw === "" ? null : Number(raw);
+};
 $("sellback").onclick = () => $("selldlg").close();
 $("sellform").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const raw = $("s-price").value.trim().replace(",", ".");
-  const price = raw === "" ? null : Number(raw);
-  if (price !== null && (!Number.isFinite(price) || price < 0)) {
-    $("sellerr").textContent = "Enter a price or leave it empty";
+  const price = money($("s-price").value);
+  const ship = money($("s-ship").value);
+  const bad = (n) => n !== null && (!Number.isFinite(n) || n < 0);
+  if (bad(price) || bad(ship)) {
+    $("sellerr").textContent = bad(price) ? "Enter a price or leave it empty" : "Enter a shipping cost or leave it empty";
     $("sellerr").hidden = false;
     return;
   }
   try {
     const saved = await api(`/api/items/${curId}/sell`, {
       method: "POST",
-      body: JSON.stringify({ sell_price: price, sold_at: $("s-date").value, interest: $("s-int").value }),
+      body: JSON.stringify({
+        sell_price: price, sold_at: $("s-date").value, interest: $("s-int").value,
+        sold_on: $("s-on").value || null, ship_cost: ship,
+      }),
     });
     replaceItem(saved);
     $("selldlg").close();
@@ -475,7 +504,7 @@ $("sellform").addEventListener("submit", async (e) => {
 });
 async function unsell() {
   if (isDirty()) return toast("Save or discard your changes first");
-  if (!confirm("Undo this sale? The item goes back to its previous status and the sale price and date are cleared.")) return;
+  if (!confirm("Undo this sale? The item goes back to its previous status, and the sale price, date, channel and shipping are cleared.")) return;
   try {
     replaceItem(await api(`/api/items/${curId}/unsell`, { method: "POST" }));
     render();
@@ -573,7 +602,10 @@ $("phdel").onclick = async () => {
 // ---- start ---------------------------------------------------------------------
 (async () => {
   try {
-    ITEMS = await api("/api/items");
+    [CHANNELS, ITEMS] = await Promise.all([api("/api/channels"), api("/api/items")]);
+    ON_NAME = NAME(CHANNELS.map((ch) => [ch.id, ch.label]));
+    FIELD.sold_on.opts = [["", "Unknown"], ...CHANNELS.map((ch) => [ch.id, ch.label])];
+    makeChips("g-on", [...CHANNELS.map((ch) => [ch.id, ch.label]), [NO_CHANNEL, "Unknown"]], "on");
     render();
   } catch (e) {
     $("empty").hidden = false;
