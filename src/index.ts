@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { COOKIE_NAME, SESSION_SECONDS, makeToken, passwordMatches, tokenValid } from "./auth";
 import { cleanFields, toItem } from "./items";
+// Only `version` is bundled (named JSON import); bump it in package.json for each release.
+import { version } from "../package.json";
 
 type Env = {
   DB: D1Database;
@@ -327,7 +329,10 @@ app.get("/img/*", async (c) => {
 // Asset responses have immutable headers; copy so the security-header middleware can add to them.
 app.all("*", async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);
-  return new Response(res.body, res);
+  const copy = new Response(res.body, res);
+  // Pages show the app version in #appversion, filled in here so package.json is the only place it lives.
+  if (!(res.headers.get("content-type") ?? "").includes("text/html")) return copy;
+  return new HTMLRewriter().on("#appversion", { element: (el) => { el.setInnerContent("v" + version); } }).transform(copy);
 });
 
 export default app;

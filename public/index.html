@@ -12,15 +12,26 @@
 </head>
 <body>
 <div class="shell">
-<aside class="side">
+<aside class="side" id="side">
   <div class="side-top">
-    <span class="brand">Resale Stock</span>
+    <span class="brand"><svg class="ico logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h9l9 9-7 7-9-9z"/><circle cx="8" cy="9" r="1.4"/></svg><span class="txt">Resale Stock</span></span>
     <button class="btn" id="menubtn" type="button" aria-expanded="false" aria-controls="mainnav">Menu</button>
   </div>
   <nav id="mainnav" aria-label="Main">
-    <a href="#/" id="nav-cat">Catalogue</a>
-    <a href="#/sold" id="nav-sold">Sold stats</a>
+    <p class="sect"><span class="txt">Main</span></p>
+    <a href="#/" id="nav-cat" class="navi" data-tip="Catalogue">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="txt">Catalogue</span></a>
+    <a href="#/sold" id="nav-sold" class="navi" data-tip="Sold stats">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><span class="txt">Sold stats</span></a>
+    <p class="sect"><span class="txt">Settings</span></p>
+    <button id="logout" class="navi" type="button" data-tip="Log out">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M9 16l-4-4 4-4M5 12h10"/></svg><span class="txt">Log out</span></button>
   </nav>
+  <div class="side-foot">
+    <button id="collapse" class="navi" type="button" aria-pressed="false" data-tip="Expand sidebar">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span class="txt">Collapse</span></button>
+    <span class="ver" id="appversion" title="Restocker version"></span>
+  </div>
 </aside>
 <div class="content">
 <header>
@@ -40,9 +51,7 @@
         <option value="sold">Recently sold</option>
       </select>
       <button class="ghost" id="reset" type="button">Clear filters</button>
-      <button class="btn pri" id="new" type="button">+ New item</button>
-      <button class="ghost" id="logout" type="button">Log out</button>
-    </div>
+      <button class="btn pri" id="new" type="button">+ New item</button>    </div>
     <div class="row" id="g-st"><span class="lbl">Status</span></div>
     <div class="row" id="g-int"><span class="lbl">Interest</span></div>
     <div class="row" id="g-when"><span class="lbl">Season</span></div>

@@ -1,0 +1,16 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org). The version lives in `package.json`; the Worker shows it at the bottom of the sidebar.
+
+## 0.2.0
+
+First versioned release.
+
+- Sidebar navigation with **Main** (Catalogue, Sold stats) and **Settings** (Log out) sections and icons. On desktop it collapses to an icon rail with tooltips, remembered per browser; on phones it is a **Menu** drawer. Log out moved here from the catalogue header.
+- **Sold stats** view: items sold, revenue, profit (after shipping), average sale price, sell-through, sale vs list price, data-quality counts, revenue per month (last 12) and revenue by type.
+- App version shown in the sidebar.
+- Playwright end-to-end tests (`npm run e2e`).
+
+## 0.1.0
+
+Everything before versioning: password-protected catalogue on Cloudflare Workers, D1 and R2; editing with approval; sold/undo; sales channel and shipping; photo upload, white background and downloads; import from the original catalogue.

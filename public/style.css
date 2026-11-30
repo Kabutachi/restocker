@@ -22,23 +22,53 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 img{max-width:100%}
 [hidden]{display:none!important}
 .wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));max-width:1400px;margin:0 auto}
-.shell{display:grid;grid-template-columns:200px minmax(0,1fr);align-items:start}
+/* Sidebar: MAIN / SETTINGS sections with icons; collapses to an icon rail with tooltips (desktop), drawer on phones. */
+.shell{display:grid;grid-template-columns:216px minmax(0,1fr);align-items:start}
+.shell.collapsed{grid-template-columns:64px minmax(0,1fr)}
 .content{min-width:0}
-.side{position:sticky;top:env(safe-area-inset-top,0px);height:100dvh;background:var(--surface);border-right:1px solid var(--line);padding:16px 12px;display:grid;align-content:start;gap:14px}
-.brand{font-weight:800;font-size:16px;letter-spacing:-.01em;padding:0 8px}
+.side{position:sticky;top:env(safe-area-inset-top,0px);height:100dvh;background:var(--surface);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:6px;z-index:6}
+.side-top{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:15px;letter-spacing:-.01em;white-space:nowrap}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ico.logo{width:22px;height:22px;color:var(--accent)}
+.ico.logo circle{fill:currentColor;stroke:none}
 #menubtn{display:none}
-nav a{display:block;padding:8px 11px;border-radius:8px;font:600 13px var(--f-display);color:var(--ink);text-decoration:none}
-nav a:hover{background:var(--chip)}
-nav a[aria-current="page"]{background:var(--accent);color:var(--accent-ink)}
-@media (max-width:900px){.shell{grid-template-columns:168px minmax(0,1fr)}}
+#mainnav{display:flex;flex-direction:column;gap:2px}
+.sect{margin:12px 0 4px;padding:0 10px;font-size:10.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.navi{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:38px;padding:8px 10px;border:0;border-radius:8px;background:none;
+  font:500 14px var(--f-display);color:var(--muted);text-decoration:none;text-align:left;cursor:pointer;white-space:nowrap}
+.navi:hover{background:var(--chip);color:var(--ink)}
+.navi[aria-current="page"]{background:var(--chip);color:var(--ink);font-weight:700}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid var(--line)}
+.ver{padding:0 10px;font:600 11px var(--f-num);color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* Collapsed rail: labels become screen-reader-only, so links keep their accessible names. */
+.collapsed .side .txt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.collapsed .side{padding-inline:8px}
+.collapsed .side-top{justify-content:center;padding-inline:0}
+.collapsed .navi{justify-content:center;padding-inline:0}
+.collapsed .sect{text-align:center;padding:0;font-size:9px;letter-spacing:.04em}
+.collapsed .sect .txt{position:static;width:auto;height:auto;clip:auto}
+.collapsed .ver{text-align:center;padding:0;font-size:10px}
+.collapsed #collapse .ico{transform:rotate(180deg)}
+.collapsed .navi[data-tip]:hover::after,.collapsed .navi[data-tip]:focus-visible::after{
+  content:attr(data-tip);position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);
+  background:var(--ink);color:var(--surface);font:600 12px var(--f-display);padding:6px 9px;border-radius:6px;white-space:nowrap;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+
 @media (max-width:600px){
-  .shell{display:block}
-  .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px;gap:8px}
-  .side-top{display:flex;align-items:center;justify-content:space-between}
+  .shell,.shell.collapsed{display:block}
+  .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px;gap:4px}
+  .side-top{border-bottom:0;margin:0;padding:0}
   #menubtn{display:inline-block}
-  nav{display:none}
-  nav.open{display:grid;gap:4px}
-  nav a{padding:11px 12px}
+  #mainnav,.side-foot{display:none}
+  #mainnav.open{display:flex}
+  #mainnav.open~.side-foot{display:flex}
+  #collapse{display:none}
+  .navi{min-height:44px}
+  /* The collapsed choice is for desktop; on a phone the drawer always shows labels. */
+  .collapsed .side .txt{position:static;width:auto;height:auto;clip:auto}
+  .collapsed .navi{justify-content:flex-start;padding-inline:10px}
+  .collapsed .sect{text-align:left;padding:0 10px;font-size:10.5px}
 }
 header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--surface);border-bottom:1px solid var(--line)}
 header .wrap{padding-block:12px;display:grid;gap:10px}

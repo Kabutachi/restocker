@@ -1048,10 +1048,22 @@ function setMenu(open) {
   $("menubtn").setAttribute("aria-expanded", String(open));
 }
 $("menubtn").onclick = () => setMenu(!$("mainnav").classList.contains("open"));
-$("mainnav").addEventListener("click", (e) => { if (e.target.closest("a")) setMenu(false); });
+$("mainnav").addEventListener("click", (e) => { if (e.target.closest("a,button")) setMenu(false); });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("mainnav").classList.contains("open") && !dlg.open) { setMenu(false); $("menubtn").focus(); }
 });
+
+// Desktop: collapse the sidebar to an icon rail. Remembered per browser.
+function setCollapsed(on) {
+  document.querySelector(".shell").classList.toggle("collapsed", on);
+  const b = $("collapse");
+  b.setAttribute("aria-pressed", String(on));
+  b.querySelector(".txt").textContent = on ? "Expand sidebar" : "Collapse";
+  b.dataset.tip = on ? "Expand sidebar" : "Collapse sidebar";
+  try { localStorage.setItem("side-collapsed", on ? "1" : "0"); } catch {}
+}
+$("collapse").onclick = () => setCollapsed(!document.querySelector(".shell").classList.contains("collapsed"));
+try { setCollapsed(localStorage.getItem("side-collapsed") === "1"); } catch { setCollapsed(false); }
 window.addEventListener("hashchange", route);
 route();
 
