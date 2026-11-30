@@ -12,9 +12,25 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 - **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically, minus shipping paid when it is set.
 - **Vinted text:** one text box with a **Copy** button.
 - **Photos:** resized in the browser before upload (1600 px plus a 480 px thumbnail, WebP or JPEG), then stored in R2. They can be reordered and deleted.
+- **Sidebar:** **Main** (Catalogue, Sold stats) and **Settings** (Log out) with icons. On desktop it collapses to an icon rail with tooltips (remembered per browser); on phones it is a **Menu** drawer. The app version is shown at the bottom.
+- **Sold stats:** items sold, revenue, profit (after shipping), average sale price, sell-through, sale vs list price, data-quality counts, and charts for revenue per month (last 12) and revenue by type. All figures are computed in the browser.
 - **White background (test version):** each new photo opens in a preview before upload. Switch on **White background** and the browser cuts the item out and puts it on plain white (`@imgly/background-removal`, run on the device; the first use downloads a ~44 MB model). **Approve** uploads what the preview shows, **Skip** drops the photo. Faint leftovers the model is unsure about (shelves, a glass, a hanger) and loose bits away from the item are cleaned up automatically, and **Erase leftovers** lets you paint out anything that remains. With a white background the untouched photo is kept as well.
 - **Downloads:** **Download** saves the photo on screen, **Download original** the version before its background was removed, and **Download all** every photo of the item (originals included) as one zip.
 - **Phone layout:** two cards per row; the header scrolls away on small screens.
+
+## Versioning
+
+The version is `version` in `package.json` (semantic versioning, starting at 0.2.0); the Worker shows it in the sidebar. Record changes in [CHANGELOG.md](CHANGELOG.md) and tag releases `vX.Y.Z` on `main`.
+
+## Run E2E tests
+
+Playwright starts `wrangler dev` against a local D1 database (see `playwright.config.ts`) and logs in with the password from `.dev.vars`. The tests reset the local items table, so never point them at real data.
+
+```powershell
+npm install
+npx playwright install chromium    # first time only
+npm run e2e
+```
 
 ## Stack
 
