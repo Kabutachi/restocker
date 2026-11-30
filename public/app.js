@@ -611,11 +611,14 @@ async function whiteBackground(cv, onProgress) {
 // On a dark item in a busy room that leaves grey ghosts. This keeps only what the model is fairly sure
 // of, and only the main object plus any other large parts of it, so loose islands disappear.
 const CUT_LO = 190, CUT_HI = 245; // alpha below LO -> background, above HI -> item, ramp between
+const CUT_SURE = 250; // the model is sure of the item at and above this
+const CUT_BAND = 0.006; // unsure pixels count as item edge only this close to sure ones (share of the long side)
 function cleanCut(px) {
   const { width: w, height: h, data: d } = px;
   const n = w * h;
   const alpha = new Uint8ClampedArray(n);
   for (let i = 0; i < n; i++) alpha[i] = ((d[i * 4 + 3] - CUT_LO) * 255) / (CUT_HI - CUT_LO);
+  dropUnsureParts(d, w, h, alpha);
   // Label 4-connected parts of the solid mask; keep the largest and any at least a fifth of its size.
   const label = new Int32Array(n);
   const sizes = [0];
@@ -654,6 +657,65 @@ function cleanCut(px) {
     }
   }
   for (let i = 0; i < n; i++) d[i * 4 + 3] = near[i] ? alpha[i] : 0;
+}
+
+// The model can also be half sure about something that touches the item, like books on a shelf right
+// under a sleeve. That joins the item, so cleanCut keeps it. A real edge is only a few pixels of unsure
+// alpha next to sure ones; a thick unsure patch that borders the room more than the item is background.
+// Unsure patches enclosed by the item (a pattern the model doubts) border the item and stay.
+function dropUnsureParts(d, w, h, alpha) {
+  const n = w * h;
+  let sure = 0, solid = 0;
+  for (let i = 0; i < n; i++) {
+    if (d[i * 4 + 3] >= CUT_SURE) sure++;
+    if (alpha[i] >= 128) solid++;
+  }
+  if (sure < solid / 2) return; // the model is unsure about most of the item: leave it as it is
+  const band = Math.max(4, Math.round(CUT_BAND * Math.max(w, h)));
+  // Distance from the nearest sure pixel, in 4-connected steps (two-pass chamfer).
+  const dist = new Uint16Array(n).fill(65535);
+  for (let i = 0; i < n; i++) if (d[i * 4 + 3] >= CUT_SURE) dist[i] = 0;
+  for (let p = 0; p < n; p++) {
+    const x = p % w;
+    if (x > 0 && dist[p - 1] + 1 < dist[p]) dist[p] = dist[p - 1] + 1;
+    if (p >= w && dist[p - w] + 1 < dist[p]) dist[p] = dist[p - w] + 1;
+  }
+  for (let p = n - 1; p >= 0; p--) {
+    const x = p % w;
+    if (x < w - 1 && dist[p + 1] + 1 < dist[p]) dist[p] = dist[p + 1] + 1;
+    if (p < n - w && dist[p + w] + 1 < dist[p]) dist[p] = dist[p + w] + 1;
+  }
+  const near4 = (p, f) => {
+    const x = p % w;
+    if (x > 0) f(p - 1);
+    if (x < w - 1) f(p + 1);
+    if (p >= w) f(p - w);
+    if (p < n - w) f(p + w);
+  };
+  // The room: background pixels connected to the photo's edge. Holes inside the item don't count.
+  const room = new Uint8Array(n), stack = new Int32Array(n);
+  let top = 0;
+  for (let p = 0; p < n; p++) {
+    const x = p % w;
+    if ((x === 0 || x === w - 1 || p < w || p >= n - w) && d[p * 4 + 3] < CUT_LO) { room[p] = 1; stack[top++] = p; }
+  }
+  while (top) near4(stack[--top], (q) => { if (!room[q] && d[q * 4 + 3] < CUT_LO) { room[q] = 1; stack[top++] = q; } });
+  // Walk each unsure patch beyond the edge band and count its border with the room and with the item.
+  const seen = new Uint8Array(n);
+  const unsure = (q) => dist[q] > band && d[q * 4 + 3] >= CUT_LO;
+  for (let s = 0; s < n; s++) {
+    if (seen[s] || !unsure(s)) continue;
+    let len = 0, onRoom = 0, onItem = 0;
+    seen[s] = 1;
+    stack[len++] = s;
+    for (let k = 0; k < len; k++) near4(stack[k], (q) => {
+      if (seen[q]) return;
+      if (unsure(q)) { seen[q] = 1; stack[len++] = q; }
+      else if (room[q]) onRoom++;
+      else onItem++;
+    });
+    if (onRoom > onItem) for (let k = 0; k < len; k++) alpha[stack[k]] = 0;
+  }
 }
 
 // ---- new photos: preview each one, then upload ----------------------------------
