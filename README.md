@@ -12,7 +12,7 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 - **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically, minus shipping paid when it is set.
 - **Vinted text:** one text box with a **Copy** button.
 - **Photos:** resized in the browser before upload (1600 px plus a 480 px thumbnail, WebP or JPEG), then stored in R2. They can be reordered and deleted.
-- **White background (test version):** each new photo opens in a preview before upload. Switch on **White background** and the browser cuts the item out and puts it on plain white (`@imgly/background-removal`, run on the device; the first use downloads a ~44 MB model). **Approve** uploads what the preview shows, **Skip** drops the photo. With a white background the untouched photo is kept as well.
+- **White background (test version):** each new photo opens in a preview before upload. Switch on **White background** and the browser cuts the item out and puts it on plain white (`@imgly/background-removal`, run on the device; the first use downloads a ~44 MB model). **Approve** uploads what the preview shows, **Skip** drops the photo. Faint leftovers the model is unsure about (shelves, a glass, a hanger) and loose bits away from the item are cleaned up automatically, and **Erase leftovers** lets you paint out anything that remains. With a white background the untouched photo is kept as well.
 - **Downloads:** **Download** saves the photo on screen, **Download original** the version before its background was removed, and **Download all** every photo of the item (originals included) as one zip.
 - **Phone layout:** two cards per row; the header scrolls away on small screens.
 

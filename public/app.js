@@ -593,33 +593,141 @@ async function whiteBackground(cv, onProgress) {
   const out = document.createElement("canvas");
   out.width = cv.width;
   out.height = cv.height;
-  const o = out.getContext("2d");
-  o.fillStyle = "#fff";
-  o.fillRect(0, 0, out.width, out.height);
+  const o = out.getContext("2d", { willReadFrequently: true });
   o.drawImage(bmp, 0, 0, out.width, out.height);
   if (bmp.close) bmp.close();
+  const px = o.getImageData(0, 0, out.width, out.height);
+  cleanCut(px);
+  // Composite onto white by hand: put the cleaned pixels back, then paint white behind them.
+  o.putImageData(px, 0, 0);
+  o.globalCompositeOperation = "destination-over";
+  o.fillStyle = "#fff";
+  o.fillRect(0, 0, out.width, out.height);
+  o.globalCompositeOperation = "source-over";
   return out;
+}
+
+// The model marks background it is unsure about (shelves, a glass, a hanger) as half see-through.
+// On a dark item in a busy room that leaves grey ghosts. This keeps only what the model is fairly sure
+// of, and only the main object plus any other large parts of it, so loose islands disappear.
+const CUT_LO = 190, CUT_HI = 245; // alpha below LO -> background, above HI -> item, ramp between
+function cleanCut(px) {
+  const { width: w, height: h, data: d } = px;
+  const n = w * h;
+  const alpha = new Uint8ClampedArray(n);
+  for (let i = 0; i < n; i++) alpha[i] = ((d[i * 4 + 3] - CUT_LO) * 255) / (CUT_HI - CUT_LO);
+  // Label 4-connected parts of the solid mask; keep the largest and any at least a fifth of its size.
+  const label = new Int32Array(n);
+  const sizes = [0];
+  const stack = new Int32Array(n);
+  for (let start = 0; start < n; start++) {
+    if (alpha[start] < 128 || label[start]) continue;
+    const id = sizes.length;
+    let top = 0, size = 0;
+    stack[top++] = start;
+    label[start] = id;
+    while (top) {
+      const p = stack[--top];
+      size++;
+      const x = p % w;
+      if (x > 0 && !label[p - 1] && alpha[p - 1] >= 128) { label[p - 1] = id; stack[top++] = p - 1; }
+      if (x < w - 1 && !label[p + 1] && alpha[p + 1] >= 128) { label[p + 1] = id; stack[top++] = p + 1; }
+      if (p >= w && !label[p - w] && alpha[p - w] >= 128) { label[p - w] = id; stack[top++] = p - w; }
+      if (p < n - w && !label[p + w] && alpha[p + w] >= 128) { label[p + w] = id; stack[top++] = p + w; }
+    }
+    sizes.push(size);
+  }
+  const biggest = Math.max(0, ...sizes);
+  const keep = sizes.map((s) => s > 0 && s >= biggest / 5);
+  // Soft edge pixels (alpha < 128) stay only next to a kept part, within 2 px.
+  const near = new Uint8Array(n);
+  for (let p = 0; p < n; p++) {
+    if (!keep[label[p]]) continue;
+    const x = p % w, y = (p / w) | 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      const yy = y + dy;
+      if (yy < 0 || yy >= h) continue;
+      for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx;
+        if (xx >= 0 && xx < w) near[yy * w + xx] = 1;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) d[i * 4 + 3] = near[i] ? alpha[i] : 0;
 }
 
 // ---- new photos: preview each one, then upload ----------------------------------
 // One photo at a time: the preview shows the photo, "White background" swaps in the cut-out,
 // Approve uploads what is shown, Skip drops this photo, Cancel drops the rest.
 let pvWhite = false; // remembered from the previous photo
-let pv = null; // { base, white, whiteJob, url, resolve }
+let pv = null; // { base, white, auto, whiteJob, erasing, resolve }
 function pvShow(cv) {
-  if (pv.url) URL.revokeObjectURL(pv.url);
-  pv.url = null;
-  return toBlob(cv, 0.9).then((b) => {
-    if (!pv) return;
-    pv.url = URL.createObjectURL(b);
-    $("pvimg").src = pv.url;
-  });
+  const out = $("pvcv");
+  if (out.width !== cv.width || out.height !== cv.height) Object.assign(out, { width: cv.width, height: cv.height });
+  out.getContext("2d").drawImage(cv, 0, 0);
 }
 function pvUpdate() {
-  const busy = $("pvwhite").checked && !pv.white;
-  $("pvok").disabled = busy;
-  pvShow($("pvwhite").checked && pv.white ? pv.white : pv.base);
+  const white = $("pvwhite").checked;
+  $("pvok").disabled = white && !pv.white;
+  $("pvtools").hidden = !(white && pv.white);
+  if (!(white && pv.white)) pvErase(false);
+  $("pvreset").disabled = !pv.erased;
+  pvShow(white && pv.white ? pv.white : pv.base);
 }
+
+// Eraser: drag over leftovers in the white-background preview to paint them white.
+function pvErase(on) {
+  if (pv) pv.erasing = on;
+  $("pverase").setAttribute("aria-pressed", on);
+  $("pverase").textContent = on ? "Done erasing" : "Erase leftovers";
+  $("pvcv").classList.toggle("erasing", on);
+  const hint = "Drag over anything that should be white.";
+  if (on) $("pvstatus").textContent = hint;
+  else if ($("pvstatus").textContent === hint) $("pvstatus").textContent = "";
+}
+$("pverase").onclick = () => pvErase(!pv.erasing);
+$("pvreset").onclick = () => {
+  pv.white.getContext("2d").drawImage(pv.auto, 0, 0);
+  pv.erased = false;
+  pvUpdate();
+};
+let pvLast = null;
+function pvPoint(e) {
+  // The canvas is shown with object-fit: contain, so map through the letterboxed image area.
+  const c = $("pvcv"), r = c.getBoundingClientRect();
+  const s = Math.min(r.width / c.width, r.height / c.height);
+  const ox = (r.width - c.width * s) / 2, oy = (r.height - c.height * s) / 2;
+  return { x: (e.clientX - r.left - ox) / s, y: (e.clientY - r.top - oy) / s, scale: s };
+}
+function pvPaint(a, b) {
+  const ctx = pv.white.getContext("2d");
+  ctx.strokeStyle = ctx.fillStyle = "#fff";
+  ctx.lineCap = "round";
+  ctx.lineWidth = 28 / a.scale; // about a fingertip on screen
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  pv.erased = true;
+  pvShow(pv.white);
+}
+$("pvcv").addEventListener("pointerdown", (e) => {
+  if (!pv || !pv.erasing) return;
+  e.preventDefault();
+  $("pvcv").setPointerCapture(e.pointerId);
+  pvLast = pvPoint(e);
+  pvPaint(pvLast, pvLast);
+});
+$("pvcv").addEventListener("pointermove", (e) => {
+  if (!pvLast) return;
+  const p = pvPoint(e);
+  pvPaint(pvLast, p);
+  pvLast = p;
+});
+for (const ev of ["pointerup", "pointercancel"]) $("pvcv").addEventListener(ev, () => {
+  if (pvLast) $("pvreset").disabled = false;
+  pvLast = null;
+});
 function pvStartWhite() {
   if (pv.white || pv.whiteJob) return;
   const job = pv;
@@ -628,6 +736,8 @@ function pvStartWhite() {
     if (pv === job && f < 1) $("pvstatus").textContent = `Downloading the background model (first time only): ${Math.round(f * 100)}%`;
   }).then((white) => {
     job.white = white;
+    job.auto = document.createElement("canvas"); // untouched copy for "Undo erasing"
+    Object.assign(job.auto, { width: white.width, height: white.height }).getContext("2d").drawImage(white, 0, 0);
     if (pv !== job) return;
     $("pvstatus").textContent = "";
     pvUpdate();
@@ -654,7 +764,7 @@ $("phprev").addEventListener("cancel", (e) => { e.preventDefault(); pvDone("canc
 // Resolves to "ok" | "skip" | "cancel"; pv.base and pv.white stay readable until the next photo.
 function preview(cv, i, n) {
   return new Promise((resolve) => {
-    pv = { base: cv, white: null, whiteJob: null, url: null, resolve };
+    pv = { base: cv, white: null, auto: null, whiteJob: null, erasing: false, erased: false, resolve };
     $("pvtitle").textContent = n > 1 ? `New photo ${i + 1} of ${n}` : "New photo";
     $("pvstatus").textContent = "";
     $("pvwhite").checked = pvWhite;
@@ -682,7 +792,8 @@ $("addph").addEventListener("change", async (e) => {
     if (answer === "cancel") break;
     if (answer === "skip") continue;
     const white = $("pvwhite").checked && pv.white;
-    $("pvok").disabled = $("pvskip").disabled = $("pvwhite").disabled = true;
+    pvErase(false);
+    $("pvok").disabled = $("pvskip").disabled = $("pvwhite").disabled = $("pverase").disabled = $("pvreset").disabled = true;
     $("pvstatus").textContent = "Uploading…";
     try {
       const shown = white || cv;
@@ -702,12 +813,12 @@ $("addph").addEventListener("change", async (e) => {
     } catch (err) {
       toast(`Photo ${i + 1}: ${err.message}`);
     } finally {
-      $("pvskip").disabled = $("pvwhite").disabled = false;
+      $("pvskip").disabled = $("pvwhite").disabled = $("pverase").disabled = false;
     }
   }
-  if (pv && pv.url) URL.revokeObjectURL(pv.url);
   pv = null;
-  $("pvimg").removeAttribute("src");
+  pvErase(false);
+  Object.assign($("pvcv"), { width: 0, height: 0 });
   if ($("phprev").open) $("phprev").close();
   render();
 });
