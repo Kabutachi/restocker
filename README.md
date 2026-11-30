@@ -8,11 +8,13 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 
 - **Catalogue:** photo grid with search, sorting and filters (status, buyer interest, season, material, type, colour, theme). Header totals: items for sale, list and minimum price, sold, revenue, profit.
 - **Editing with approval:** every field can be edited in the item window. **Save…** shows a "was → now" list of only the changed fields, and nothing is written until **Approve**. If the item was saved on another device in the meantime, the save is refused and the latest version is shown.
-- **Sold:** price, date (today by default) and buyer interest. The card turns grey and appears under the *Sold* filter. **Undo sale** restores the previous status.
-- **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically.
+- **Sold:** price, date (today by default), where it sold (Flohmarkt, willhaben, eBay, Kleinanzeigen, Vinted), shipping paid and buyer interest. Channel and shipping are optional; older sales show the channel as *Unknown*. The card turns grey and appears under the *Sold* filter, and the *Sold on* filter narrows sales by channel. **Undo sale** restores the previous status.
+- **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically, minus shipping paid when it is set.
 - **Vinted text:** one text box with a **Copy** button.
 - **Photos:** resized in the browser before upload (1600 px plus a 480 px thumbnail, WebP or JPEG), then stored in R2. They can be reordered and deleted.
 - **Sold stats:** sidebar entry (hash route `#/sold`) with items sold, revenue, profit, average sale price, sell-through, sale vs list price, data-quality counts, and charts for revenue per month (last 12) and revenue by type. All figures are computed in the browser.
+- **White background (test version):** each new photo opens in a preview before upload. Switch on **White background** and the browser cuts the item out and puts it on plain white (`@imgly/background-removal`, run on the device; the first use downloads a ~44 MB model). **Approve** uploads what the preview shows, **Skip** drops the photo. Faint leftovers the model is unsure about (shelves, a glass, a hanger) and loose bits away from the item are cleaned up automatically, and **Erase leftovers** lets you paint out anything that remains. With a white background the untouched photo is kept as well.
+- **Downloads:** **Download** saves the photo on screen, **Download original** the version before its background was removed, and **Download all** every photo of the item (originals included) as one zip.
 - **Phone layout:** two cards per row; the header scrolls away on small screens.
 
 ## Run E2E tests
@@ -43,6 +45,7 @@ npm run e2e
 - **Everything is behind the login:** the item data, the API and the photos. Only the login page, its script, the stylesheet and the icon are public.
 - **Writes from other sites are blocked:** the SameSite cookie plus an `Origin` check on every non-GET request.
 - **Headers:** Content-Security-Policy (scripts only from this site), HSTS, `nosniff`, no framing, `noindex`, `no-store` on API responses.
+- **Background removal** runs in a Web Worker (`public/vendor/bg-worker.js`) with its own, looser policy: the bundled library needs `unsafe-eval` and WebAssembly, and downloads its model from `staticimgly.com`. The page itself keeps the strict policy. Photos are not sent anywhere for this.
 - **Input checks:** all fields are validated against an allow-list on the server. Uploads must be JPEG or WebP, at most 8 MB each.
 
 ## Project layout
@@ -52,8 +55,9 @@ npm run e2e
 | `src/index.ts` | Worker: login, item API, sale/undo, photo upload, `/img/*` |
 | `src/auth.ts` | Password check and signed session cookie |
 | `src/items.ts` | Editable fields and their validation |
-| `migrations/0001_init.sql` | D1 schema |
+| `migrations/` | D1 schema (`0001_init.sql`), sales channels and shipping (`0002_sold_on.sql`) |
 | `public/` | Frontend: `index.html`, `app.js`, `style.css`, `login.html` |
+| `public/vendor/` | Bundled background-removal library and its worker (how to rebuild: `public/vendor/README.md`) |
 | `scripts/import.mjs` | One-time import from the original catalogue |
 | `wrangler.jsonc` | Worker `restocker`, D1 `resale`, R2 `resale-photos`, login rate limit |
 
