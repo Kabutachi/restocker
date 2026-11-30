@@ -84,8 +84,12 @@
 <dialog id="phprev" class="small" aria-label="New photo">
   <div class="pane">
     <h3 id="pvtitle">New photo</h3>
-    <div class="pvimg"><img id="pvimg" alt="Preview of the new photo"></div>
+    <div class="pvimg"><canvas id="pvcv" role="img" aria-label="Preview of the new photo"></canvas></div>
     <label class="pvsw"><input type="checkbox" id="pvwhite"> White background</label>
+    <div class="btns" id="pvtools" hidden>
+      <button class="btn" id="pverase" type="button" aria-pressed="false">Erase leftovers</button>
+      <button class="btn" id="pvreset" type="button" disabled>Undo erasing</button>
+    </div>
     <p class="sub" id="pvstatus" aria-live="polite"></p>
     <div class="btns">
       <button class="btn" id="pvcancel" type="button">Cancel</button>
