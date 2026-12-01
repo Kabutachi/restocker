@@ -317,6 +317,9 @@ function fill() {
   $("info").innerHTML =
     `<div class="sub">#${it.id}${idx >= 0 ? ` · ${idx + 1} of ${view.length} shown` : ""} · ${ST_NAME[it.status]}</div>` +
     `<h2>${esc(it.name)}</h2>` + banner +
+    `<div class="fillbar"><input id="ainote" maxlength="500" autocomplete="off" aria-label="Optional note for Claude"` +
+    ` placeholder="Optional note for Claude: size, flaws, anything not in the photos">` +
+    `<button class="btn pri" type="button" id="aifill">Fill with Claude</button></div>` +
     groups.map((g) => `<fieldset><legend>${esc(g)}</legend><div class="fgrid">` +
       FIELDS.filter((f) => f.group === g && (!f.soldOnly || it.status === "sold")).map((f) => fieldHtml(f, it)).join("") +
       (g === "Prices" ? `<div class="money wide" id="money" style="grid-column:1/-1"></div>` : "") +
@@ -343,6 +346,7 @@ function fill() {
       e.currentTarget.textContent = "Selected — press copy";
     }
   };
+  $("aifill").onclick = fillWithClaude;
   $("pv").onclick = () => step(-1);
   $("nx").onclick = () => step(1);
   $("save").onclick = openApprove;
@@ -998,6 +1002,63 @@ async function movePhoto(d) {
     toast(e.message);
   }
 }
+// ---- Fill with Claude: the item's photos (+ optional note) -> suggested fields in the form ----
+const FILL_PHOTOS = 6;
+const toBase64 = (blob) => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",")[1]);
+  r.onerror = () => fail(r.error);
+  r.readAsDataURL(blob);
+});
+async function fillWithClaude() {
+  const it = byId(curId), btn = $("aifill");
+  if (!it.photos.length) return toast("Add photos first, then Claude can fill in the details");
+  btn.disabled = true;
+  btn.textContent = "Claude is looking…";
+  try {
+    // Re-encode at 1024 px: plenty for reading labels, and keeps the request small and cheap.
+    const images = await Promise.all(it.photos.slice(0, FILL_PHOTOS).map(async (p) => {
+      const img = await decode(await fetch(p.url).then((r) => r.blob()));
+      const out = await resize(img, 1024, 0.8);
+      if (img.close) img.close();
+      return { media_type: out.type, data: await toBase64(out) };
+    }));
+    const { fields } = await api("/api/fill", { method: "POST", body: JSON.stringify({ images, note: $("ainote").value }) });
+    if (curId !== it.id) return; // the user moved to another item meanwhile
+    const n = applySuggestion(fields);
+    toast(n ? `Claude filled ${n} field${n === 1 ? "" : "s"}. Check them, then Save.` : "Nothing new to fill: every field already has a value");
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Fill with Claude";
+  }
+}
+// Fills only empty fields (and the placeholder name), so nothing typed by hand is overwritten.
+function applySuggestion(s) {
+  const el = (k) => document.querySelector(`#info [data-k="${k}"]`);
+  const fresh = ["", "new item"].includes(el("name").value.trim().toLowerCase());
+  let n = 0;
+  const setText = (k, v) => {
+    const e = el(k);
+    if (!e || !v || !v.trim()) return;
+    if (e.value.trim() && !(k === "name" && fresh)) return;
+    e.value = v.trim();
+    n++;
+  };
+  ["name", "brand", "size", "vinted_text", "note"].forEach((k) => setText(k, s[k]));
+  if (s.type && s.type !== "unknown" && el("type") && !el("type").value) { el("type").value = s.type; n++; }
+  if (fresh && s.season && el("season") && el("season").value !== s.season) { el("season").value = s.season; n++; }
+  for (const k of ["colors", "tags"]) {
+    const box = el(k);
+    if (!box || box.querySelector('[aria-pressed="true"]') || !(s[k] || []).length) continue;
+    box.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", String(s[k].includes(b.dataset.v))));
+    n++;
+  }
+  onEdit();
+  return n;
+}
+
 $("phl").onclick = () => movePhoto(-1);
 $("phr").onclick = () => movePhoto(1);
 $("phdel").onclick = async () => {

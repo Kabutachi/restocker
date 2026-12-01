@@ -12,6 +12,7 @@ Runs on Cloudflare's free tier: one Worker serves the page and the API, D1 store
 - **Prices:** list, minimum, bought-for and sold-for prices. Profit is worked out automatically, minus shipping paid when it is set.
 - **Vinted text:** one text box with a **Copy** button.
 - **Photos:** resized in the browser before upload (1600 px plus a 480 px thumbnail, WebP or JPEG), then stored in R2. They can be reordered and deleted.
+- **Fill with Claude:** in an item with photos, **Fill with Claude** sends up to 6 of its photos (re-encoded at 1024 px) plus an optional note to Claude (Opus 5.5) and puts the suggested name, brand, size, type, colours, tags, season, German Vinted title and a flaws note into the form. Only empty fields are filled, nothing is saved until **Save → Approve**, and calls are capped at 10 per minute. Needs the `ANTHROPIC_API_KEY` secret; costs a few cents per item on your Anthropic account.
 - **Sidebar:** **Main** (Catalogue, Sold stats) and **Settings** (Log out) with icons. On desktop it collapses to an icon rail with tooltips (remembered per browser); on phones it is a **Menu** drawer. The app version is shown at the bottom.
 - **Sold stats:** items sold, revenue, profit (after shipping), average sale price, sell-through, sale vs list price, data-quality counts, and charts for revenue per month (last 12) and revenue by type. All figures are computed in the browser.
 - **White background (test version):** each new photo opens in a preview before upload. Switch on **White background** and the browser cuts the item out and puts it on plain white (`@imgly/background-removal`, run on the device; the first use downloads a ~44 MB model). **Approve** uploads what the preview shows, **Skip** drops the photo. Faint leftovers the model is unsure about (shelves, a glass, a hanger) and loose bits away from the item are cleaned up automatically, and **Erase leftovers** lets you paint out anything that remains. With a white background the untouched photo is kept as well.
@@ -89,6 +90,7 @@ npx wrangler login
 npx wrangler d1 create resale              # paste the printed id into wrangler.jsonc → database_id
 npx wrangler r2 bucket create resale-photos
 npx wrangler secret put SITE_PASSWORD      # at least 12 characters
+npx wrangler secret put ANTHROPIC_API_KEY  # optional: enables Fill with Claude
 npm run db:migrate:remote
 npm run deploy                             # prints https://restocker.<account>.workers.dev
 ```

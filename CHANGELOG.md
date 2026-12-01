@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org). The version lives in `package.json`; the Worker shows it at the bottom of the sidebar.
 
+## Unreleased
+
+- **Fill with Claude** in the item window: Claude suggests the item fields from its photos and an optional note, filling only empty fields; the user saves with Save → Approve. New `POST /api/fill` endpoint, `ANTHROPIC_API_KEY` secret and a 10-per-minute rate limit.
+
 ## 0.2.0
 
 First versioned release.

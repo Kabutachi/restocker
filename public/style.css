@@ -175,6 +175,9 @@ dialog.small{width:min(520px,calc(100vw - 24px))}
 .btn.danger{color:var(--danger)}
 .btn:disabled{opacity:.5;cursor:default}
 .banner{border-radius:8px;padding:10px 12px;background:var(--sold-bg);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}
+.fillbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fillbar input{flex:1 1 220px;width:auto}
+.fillbar .btn{white-space:nowrap}
 .banner b{font:700 16px var(--f-num)}
 
 /* edit form */
