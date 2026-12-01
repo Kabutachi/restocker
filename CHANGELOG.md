@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org). The version lives in `package.json`; the Worker shows it at the bottom of the sidebar.
 
+## Unreleased
+
+- **Delete…** button in the item dialog removes the whole item: its row, its photos and their files in storage (full, thumbnail and pre-white-background original). The browser asks for confirmation first, naming the item and its photo count.
+
 ## 0.2.0
 
 First versioned release.

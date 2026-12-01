@@ -248,6 +248,34 @@ app.post("/api/items/:id/unsell", async (c) => {
   return item ? c.json(item) : c.json({ error: "Not found" }, 404);
 });
 
+// Delete an item for good: its row, its photo rows and every file it has in R2.
+// D1 goes first, so a failed R2 delete leaves unused files behind instead of an item with broken photos.
+app.delete("/api/items/:id", async (c) => {
+  const id = itemId(c.req.param("id"));
+  if (!id) return c.json({ error: "Not found" }, 404);
+  const { results: photos } = await c.env.DB.prepare("SELECT r2_key, thumb_key, orig_key FROM photos WHERE item_id = ?")
+    .bind(id)
+    .all<{ r2_key: string; thumb_key: string; orig_key: string | null }>();
+  const [, gone] = await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM photos WHERE item_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM items WHERE id = ?").bind(id),
+  ]);
+  if (!gone.meta.changes) return c.json({ error: "Not found" }, 404);
+
+  // Keys from the photo rows, plus anything else under the item's folder (e.g. left over from a failed upload).
+  // New items reuse the highest free id, so a clean folder keeps old files from showing up under a new item.
+  const keys = new Set(photos.flatMap((p) => [p.r2_key, p.thumb_key, p.orig_key].filter((k): k is string => !!k)));
+  let cursor: string | undefined;
+  do {
+    const page = await c.env.PHOTOS.list({ prefix: `items/${id}/`, cursor });
+    for (const o of page.objects) keys.add(o.key);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const all = [...keys];
+  for (let i = 0; i < all.length; i += 1000) await c.env.PHOTOS.delete(all.slice(i, i + 1000));
+  return c.json({ ok: true, id, files: all.length });
+});
+
 // ---- photos ------------------------------------------------------------------
 // The browser resizes photos before upload (full ~1600px + thumbnail), so the Worker only stores them.
 // With a white background, the browser also sends "orig": the same photo before the background was removed.

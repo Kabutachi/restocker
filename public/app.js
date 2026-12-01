@@ -324,6 +324,7 @@ function fill() {
     `<div class="savebar"><div class="btns">` +
     `<button class="btn" type="button" id="pv">‹ Prev</button><button class="btn" type="button" id="nx">Next ›</button>` +
     (it.status !== "sold" ? `<button class="btn" type="button" id="sell">Sold…</button>` : "") +
+    `<button class="btn danger" type="button" id="del">Delete…</button>` +
     `</div><div class="btns"><span class="dirty" id="dirty" hidden>Unsaved changes</span>` +
     `<button class="btn" type="button" id="revert" hidden>Discard</button>` +
     `<button class="btn pri" type="button" id="save" disabled>Save…</button></div></div>`;
@@ -349,6 +350,7 @@ function fill() {
   $("revert").onclick = () => fill();
   if ($("sell")) $("sell").onclick = openSell;
   if ($("unsell")) $("unsell").onclick = unsell;
+  $("del").onclick = deleteItem;
   onEdit();
   showPhotos();
 }
@@ -512,6 +514,23 @@ async function unsell() {
     render();
     fill();
     toast("Sale undone");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function deleteItem() {
+  const it = byId(curId);
+  const n = it.photos.length;
+  const photos = n ? ` and its ${n} photo${n === 1 ? "" : "s"}` : "";
+  if (!confirm(`Delete #${it.id} "${it.name}"${photos}? This cannot be undone.`)) return;
+  try {
+    await api(`/api/items/${it.id}`, { method: "DELETE" });
+    ITEMS = ITEMS.filter((x) => x.id !== it.id);
+    curId = null;
+    dlg.close();
+    render();
+    toast("Item deleted");
   } catch (e) {
     toast(e.message);
   }
