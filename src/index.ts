@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { COOKIE_NAME, SESSION_SECONDS, makeToken, passwordMatches, tokenValid } from "./auth";
 import { cleanFields, toItem } from "./items";
+import Anthropic from "@anthropic-ai/sdk";
+import { parseFillRequest, suggestFields } from "./fill";
 // Only `version` is bundled (named JSON import); bump it in package.json for each release.
 import { version } from "../package.json";
 
@@ -11,6 +13,8 @@ type Env = {
   ASSETS: Fetcher;
   SITE_PASSWORD: string;
   LOGIN_LIMIT?: RateLimit; // optional: without it, logins are only slowed down, not capped
+  ANTHROPIC_API_KEY?: string; // secret for "Fill with Claude"; without it the button says it isn't set up
+  FILL_LIMIT?: RateLimit; // caps "Fill with Claude" calls per IP, so a stuck button can't run up API costs
 };
 
 const app = new Hono<{ Bindings: Env }>();
@@ -246,6 +250,28 @@ app.post("/api/items/:id/unsell", async (c) => {
     .run();
   const item = await loadItem(c.env.DB, id);
   return item ? c.json(item) : c.json({ error: "Not found" }, 404);
+});
+
+// ---- Fill with Claude ----------------------------------------------------------
+// Photos (resized in the browser) + optional note -> suggested fields. Writes nothing.
+app.post("/api/fill", async (c) => {
+  const req = parseFillRequest(await c.req.json().catch(() => null));
+  if (typeof req === "string") return c.json({ error: req }, 400);
+  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "Fill with Claude isn't set up yet (ANTHROPIC_API_KEY secret is missing)." }, 503);
+  if (c.env.FILL_LIMIT) {
+    const { success } = await c.env.FILL_LIMIT.limit({ key: "fill:" + (c.req.header("CF-Connecting-IP") ?? "unknown") });
+    if (!success) return c.json({ error: "Too many requests. Wait a minute and try again." }, 429);
+  }
+  try {
+    const fields = await suggestFields(c.env.ANTHROPIC_API_KEY, req);
+    if (!fields) return c.json({ error: "Claude couldn't describe these photos. Fill in the fields by hand." }, 422);
+    return c.json({ fields });
+  } catch (e) {
+    if (e instanceof Anthropic.RateLimitError) return c.json({ error: "Claude is busy right now. Try again in a minute." }, 429);
+    if (e instanceof Anthropic.AuthenticationError) return c.json({ error: "The Claude API key is not valid." }, 502);
+    if (e instanceof Anthropic.APIError) return c.json({ error: `Claude API error (${e.status ?? "network"}). Try again.` }, 502);
+    throw e;
+  }
 });
 
 // ---- photos ------------------------------------------------------------------
