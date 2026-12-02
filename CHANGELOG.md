@@ -4,6 +4,8 @@ Versions follow [semantic versioning](https://semver.org). The version lives in 
 
 ## Unreleased
 
+- **Item window** is almost full screen: photos on the left 40%, all fields on the right 60% with their own scrolling and the Save bar pinned at the bottom. On phones it is full screen with the photo on top.
+
 - **Delete…** button in the item dialog removes the whole item: its row, its photos and their files in storage (full, thumbnail and pre-white-background original). The browser asks for confirmation first, naming the item and its photo count.
 - **Grey and black backgrounds** for new photos, next to white, for white or light items. The preview has a **Background** choice (Original, White, Grey, Black); the item is cut out once and switching colours is instant. **Erase leftovers** now erases to whichever colour is chosen.
 
