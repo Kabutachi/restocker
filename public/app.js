@@ -605,7 +605,19 @@ function bgRemove(blob, onProgress) {
     bgWorker.postMessage({ id, blob, config });
   });
 }
-async function whiteBackground(cv, onProgress) {
+// Plain backgrounds for cut-out photos. Grey and black suit white or light items. Keep in step with .pvbg .sw in style.css.
+const BG_COLORS = { white: "#ffffff", grey: "#b5b5b3", black: "#111111" };
+/** The cut-out item placed on a plain colour, as a new canvas. */
+function onColor(cut, color) {
+  const c = Object.assign(document.createElement("canvas"), { width: cut.width, height: cut.height });
+  const x = c.getContext("2d");
+  x.fillStyle = color;
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(cut, 0, 0);
+  return c;
+}
+/** Removes the background: returns the item on a transparent canvas, leftovers already cleaned up. */
+async function cutOut(cv, onProgress) {
   const png = await new Promise((r) => cv.toBlob(r, "image/png")); // lossless input for the model
   const cut = await bgRemove(png, ({ key, done, total }) => { if (key.startsWith("fetch:/models/")) onProgress(done / total); });
   const bmp = await createImageBitmap(cut);
@@ -617,12 +629,7 @@ async function whiteBackground(cv, onProgress) {
   if (bmp.close) bmp.close();
   const px = o.getImageData(0, 0, out.width, out.height);
   cleanCut(px);
-  // Composite onto white by hand: put the cleaned pixels back, then paint white behind them.
-  o.putImageData(px, 0, 0);
-  o.globalCompositeOperation = "destination-over";
-  o.fillStyle = "#fff";
-  o.fillRect(0, 0, out.width, out.height);
-  o.globalCompositeOperation = "source-over";
+  o.putImageData(px, 0, 0); // stays transparent; the chosen colour goes behind it in onColor()
   return out;
 }
 
@@ -738,37 +745,50 @@ function dropUnsureParts(d, w, h, alpha) {
 }
 
 // ---- new photos: preview each one, then upload ----------------------------------
-// One photo at a time: the preview shows the photo, "White background" swaps in the cut-out,
-// Approve uploads what is shown, Skip drops this photo, Cancel drops the rest.
-let pvWhite = false; // remembered from the previous photo
-let pv = null; // { base, white, auto, whiteJob, erasing, resolve }
-function pvShow(cv) {
-  const out = $("pvcv");
-  if (out.width !== cv.width || out.height !== cv.height) Object.assign(out, { width: cv.width, height: cv.height });
-  out.getContext("2d").drawImage(cv, 0, 0);
+// One photo at a time: the preview shows the photo; picking White, Grey or Black swaps in the cut-out
+// on that colour. Approve uploads what is shown, Skip drops this photo, Cancel drops the rest.
+let pvBg = "original"; // remembered from the previous photo
+let pv = null; // { base, cut, auto, cutJob, erasing, erased, resolve }
+const bgRadios = () => document.querySelectorAll('#pvbg input[name="pvbg"]');
+const bgChoice = () => document.querySelector('#pvbg input[name="pvbg"]:checked').value;
+const setBgChoice = (v) => { document.querySelector(`#pvbg input[value="${v}"]`).checked = true; };
+const setBgDisabled = (on) => bgRadios().forEach((r) => { r.disabled = on; });
+/** True when a plain background is chosen and the cut-out is ready. */
+const pvPlain = () => bgChoice() !== "original" && !!(pv && pv.cut);
+function pvRender() {
+  const out = $("pvcv"), base = pv.base;
+  if (out.width !== base.width || out.height !== base.height) Object.assign(out, { width: base.width, height: base.height });
+  const ctx = out.getContext("2d");
+  if (pvPlain()) {
+    ctx.fillStyle = BG_COLORS[bgChoice()];
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(pv.cut, 0, 0);
+  } else ctx.drawImage(base, 0, 0);
 }
 function pvUpdate() {
-  const white = $("pvwhite").checked;
-  $("pvok").disabled = white && !pv.white;
-  $("pvtools").hidden = !(white && pv.white);
-  if (!(white && pv.white)) pvErase(false);
+  const plain = bgChoice() !== "original";
+  $("pvok").disabled = plain && !pv.cut;
+  $("pvtools").hidden = !pvPlain();
+  if (!pvPlain()) pvErase(false);
   $("pvreset").disabled = !pv.erased;
-  pvShow(white && pv.white ? pv.white : pv.base);
+  pvRender();
 }
 
-// Eraser: drag over leftovers in the white-background preview to paint them white.
+// Eraser: drag over leftovers in the cut-out to remove them, so the chosen background shows there.
 function pvErase(on) {
   if (pv) pv.erasing = on;
   $("pverase").setAttribute("aria-pressed", on);
   $("pverase").textContent = on ? "Done erasing" : "Erase leftovers";
   $("pvcv").classList.toggle("erasing", on);
-  const hint = "Drag over anything that should be white.";
+  const hint = "Drag over anything that should be background.";
   if (on) $("pvstatus").textContent = hint;
   else if ($("pvstatus").textContent === hint) $("pvstatus").textContent = "";
 }
 $("pverase").onclick = () => pvErase(!pv.erasing);
 $("pvreset").onclick = () => {
-  pv.white.getContext("2d").drawImage(pv.auto, 0, 0);
+  const ctx = pv.cut.getContext("2d");
+  ctx.clearRect(0, 0, pv.cut.width, pv.cut.height);
+  ctx.drawImage(pv.auto, 0, 0);
   pv.erased = false;
   pvUpdate();
 };
@@ -781,16 +801,18 @@ function pvPoint(e) {
   return { x: (e.clientX - r.left - ox) / s, y: (e.clientY - r.top - oy) / s, scale: s };
 }
 function pvPaint(a, b) {
-  const ctx = pv.white.getContext("2d");
-  ctx.strokeStyle = ctx.fillStyle = "#fff";
+  const ctx = pv.cut.getContext("2d");
+  ctx.globalCompositeOperation = "destination-out"; // makes the stroke transparent in the cut-out
+  ctx.strokeStyle = "#000";
   ctx.lineCap = "round";
   ctx.lineWidth = 28 / a.scale; // about a fingertip on screen
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
   ctx.stroke();
+  ctx.globalCompositeOperation = "source-over";
   pv.erased = true;
-  pvShow(pv.white);
+  pvRender();
 }
 $("pvcv").addEventListener("pointerdown", (e) => {
   if (!pv || !pv.erasing) return;
@@ -809,47 +831,48 @@ for (const ev of ["pointerup", "pointercancel"]) $("pvcv").addEventListener(ev, 
   if (pvLast) $("pvreset").disabled = false;
   pvLast = null;
 });
-function pvStartWhite() {
-  if (pv.white || pv.whiteJob) return;
+// The cut-out is made once per photo; switching between White, Grey and Black only changes the colour behind it.
+function pvStartCut() {
+  if (pv.cut || pv.cutJob) return;
   const job = pv;
   $("pvstatus").textContent = "Removing background…";
-  job.whiteJob = whiteBackground(job.base, (f) => {
+  job.cutJob = cutOut(job.base, (f) => {
     if (pv === job && f < 1) $("pvstatus").textContent = `Downloading the background model (first time only): ${Math.round(f * 100)}%`;
-  }).then((white) => {
-    job.white = white;
+  }).then((cut) => {
+    job.cut = cut;
     job.auto = document.createElement("canvas"); // untouched copy for "Undo erasing"
-    Object.assign(job.auto, { width: white.width, height: white.height }).getContext("2d").drawImage(white, 0, 0);
+    Object.assign(job.auto, { width: cut.width, height: cut.height }).getContext("2d").drawImage(cut, 0, 0);
     if (pv !== job) return;
     $("pvstatus").textContent = "";
     pvUpdate();
   }).catch((err) => {
-    job.whiteJob = null;
+    job.cutJob = null;
     if (pv !== job) return;
     $("pvstatus").textContent = "Could not remove the background: " + err.message;
-    $("pvwhite").checked = false;
+    setBgChoice("original");
     pvUpdate();
   });
 }
-$("pvwhite").onchange = () => {
-  pvWhite = $("pvwhite").checked;
-  if (pvWhite) pvStartWhite();
-  else if (!pv.white) $("pvstatus").textContent = "";
+bgRadios().forEach((r) => r.addEventListener("change", () => {
+  pvBg = bgChoice();
+  if (pvBg !== "original") pvStartCut();
+  else if (!pv.cut) $("pvstatus").textContent = "";
   pvUpdate();
-};
+}));
 const pvDone = (answer) => { if (pv) pv.resolve(answer); };
 $("pvok").onclick = () => pvDone("ok");
 $("pvskip").onclick = () => pvDone("skip");
 $("pvcancel").onclick = () => pvDone("cancel");
 $("phprev").addEventListener("cancel", (e) => { e.preventDefault(); pvDone("cancel"); });
 
-// Resolves to "ok" | "skip" | "cancel"; pv.base and pv.white stay readable until the next photo.
+// Resolves to "ok" | "skip" | "cancel"; pv.base and pv.cut stay readable until the next photo.
 function preview(cv, i, n) {
   return new Promise((resolve) => {
-    pv = { base: cv, white: null, auto: null, whiteJob: null, erasing: false, erased: false, resolve };
+    pv = { base: cv, cut: null, auto: null, cutJob: null, erasing: false, erased: false, resolve };
     $("pvtitle").textContent = n > 1 ? `New photo ${i + 1} of ${n}` : "New photo";
     $("pvstatus").textContent = "";
-    $("pvwhite").checked = pvWhite;
-    if (pvWhite) pvStartWhite();
+    setBgChoice(pvBg);
+    if (pvBg !== "original") pvStartCut();
     pvUpdate();
     if (!$("phprev").open) $("phprev").showModal();
   });
@@ -872,19 +895,21 @@ $("addph").addEventListener("change", async (e) => {
     const answer = await preview(cv, i, files.length);
     if (answer === "cancel") break;
     if (answer === "skip") continue;
-    const white = $("pvwhite").checked && pv.white;
+    // With a plain background, upload the cut-out on that colour and keep the untouched photo as the original.
+    const plain = pvPlain() ? onColor(pv.cut, BG_COLORS[bgChoice()]) : null;
     pvErase(false);
-    $("pvok").disabled = $("pvskip").disabled = $("pvwhite").disabled = $("pverase").disabled = $("pvreset").disabled = true;
+    $("pvok").disabled = $("pvskip").disabled = $("pverase").disabled = $("pvreset").disabled = true;
+    setBgDisabled(true);
     $("pvstatus").textContent = "Uploading…";
     try {
-      const shown = white || cv;
+      const shown = plain || cv;
       const full = await toBlob(shown, 0.82);
       const thumb = await resize(shown, 480, 0.75);
       const fd = new FormData();
       const ext = (b) => (b.type === "image/webp" ? "webp" : "jpg");
       fd.append("full", full, "full." + ext(full));
       fd.append("thumb", thumb, "thumb." + ext(thumb));
-      if (white) {
+      if (plain) {
         const orig = await toBlob(cv, 0.82);
         fd.append("orig", orig, "orig." + ext(orig));
       }
@@ -894,7 +919,8 @@ $("addph").addEventListener("change", async (e) => {
     } catch (err) {
       toast(`Photo ${i + 1}: ${err.message}`);
     } finally {
-      $("pvskip").disabled = $("pvwhite").disabled = $("pverase").disabled = false;
+      $("pvskip").disabled = $("pverase").disabled = false;
+      setBgDisabled(false);
     }
   }
   pv = null;
