@@ -108,12 +108,18 @@
   </div>
 </dialog>
 
-<!-- new photo: preview, optional white background, approve -->
+<!-- new photo: preview, optional plain background (white / grey / black), approve -->
 <dialog id="phprev" class="small" aria-label="New photo">
   <div class="pane">
     <h3 id="pvtitle">New photo</h3>
     <div class="pvimg"><canvas id="pvcv" role="img" aria-label="Preview of the new photo"></canvas></div>
-    <label class="pvsw"><input type="checkbox" id="pvwhite"> White background</label>
+    <fieldset class="pvbg" id="pvbg">
+      <legend>Background</legend>
+      <label><input type="radio" name="pvbg" value="original" checked> Original</label>
+      <label><input type="radio" name="pvbg" value="white"><span class="sw" data-bg="white"></span> White</label>
+      <label><input type="radio" name="pvbg" value="grey"><span class="sw" data-bg="grey"></span> Grey</label>
+      <label><input type="radio" name="pvbg" value="black"><span class="sw" data-bg="black"></span> Black</label>
+    </fieldset>
     <div class="btns" id="pvtools" hidden>
       <button class="btn" id="pverase" type="button" aria-pressed="false">Erase leftovers</button>
       <button class="btn" id="pvreset" type="button" disabled>Undo erasing</button>
