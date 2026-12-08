@@ -76,7 +76,8 @@ for (const it of ITEMS) {
   const row = {
     id: it.id, name: it.name, brand: it.brand, size: it.size, where_sell: it.where, season: it.when,
     note: it.note, owner_note: it.owner, vinted_text: it.de, list_price: it.list, min_price: it.min,
-    status: it.status, interest: "none", type: it.type, colors_json: JSON.stringify(it.colors || []),
+    // The artifact predates migration 0004: "For sale" and "Maybe keep" are both Review now.
+    status: { to_list: "review", maybe_keep: "review" }[it.status] ?? it.status, interest: "none", type: it.type, colors_json: JSON.stringify(it.colors || []),
     tags_json: JSON.stringify(it.tags || []), pieces: it.pieces || 1,
   };
   sql.push(`INSERT INTO items (${Object.keys(row).join(", ")}) VALUES (${Object.values(row).map(q).join(", ")});`);

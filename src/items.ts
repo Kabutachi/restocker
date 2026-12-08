@@ -1,6 +1,8 @@
 // Item fields the API accepts, with their validation. Anything not listed here is ignored.
 
-export const STATUSES = ["to_list", "listed", "kept", "maybe_keep", "sold"] as const;
+export const STATUSES = ["new", "review", "listed", "sold", "kept"] as const;
+/** Statuses picked by hand. Listed follows listed_on; Sold goes through /sell. */
+export const MANUAL_STATUSES = ["new", "review", "kept"] as const;
 export const INTERESTS = ["none", "low", "mid", "high"] as const;
 export const SEASONS = ["now", "spring"] as const;
 
@@ -17,7 +19,9 @@ const FIELDS: Record<string, { col: string; kind: Kind; values?: readonly string
   sold_at: { col: "sold_at", kind: "text" },
   sold_on: { col: "sold_on", kind: "text" }, // channel id; checked against the channels table in index.ts
   season: { col: "season", kind: "text", values: SEASONS },
-  status: { col: "status", kind: "text", values: STATUSES },
+  status: { col: "status", kind: "text", values: MANUAL_STATUSES },
+  listed_on: { col: "listed_on_json", kind: "json" }, // channel ids; checked against the channels table in index.ts
+  listed_at: { col: "listed_at", kind: "text" },
   interest: { col: "interest", kind: "text", values: INTERESTS },
   list_price: { col: "list_price", kind: "num" },
   min_price: { col: "min_price", kind: "num" },
@@ -50,7 +54,7 @@ export function cleanFields(body: Record<string, unknown>): Clean | string {
       if (typeof raw !== "string") return `${field} must be text`;
       if (raw.length > 5000) return `${field} is too long`;
       if (f.values && !f.values.includes(raw)) return `${field} must be one of ${f.values.join(", ")}`;
-      if (field === "sold_at" && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "sold_at must be YYYY-MM-DD";
+      if ((field === "sold_at" || field === "listed_at") && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return `${field} must be YYYY-MM-DD`;
       if (field === "sold_on" && !/^[a-z0-9_-]{1,40}$/.test(raw)) return "sold_on must be a channel id";
       v = raw;
     } else if (f.kind === "num" || f.kind === "int") {
@@ -82,11 +86,12 @@ function list(raw: unknown): string[] {
 }
 
 export function toItem(r: Row, photos: Row[]) {
-  const { colors_json, tags_json, ...rest } = r;
+  const { colors_json, tags_json, listed_on_json, ...rest } = r;
   return {
     ...rest,
     colors: list(colors_json),
     tags: list(tags_json),
+    listed_on: list(listed_on_json),
     photos: photos.map((p) => ({
       id: p.id,
       url: "/img/" + p.r2_key,
