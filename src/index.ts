@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { COOKIE_NAME, SESSION_SECONDS, makeToken, passwordMatches, tokenValid } from "./auth";
-import { cleanFields, toItem } from "./items";
+import { cleanFields, toItem, type Clean } from "./items";
 // Only `version` is bundled (named JSON import); bump it in package.json for each release.
 import { version } from "../package.json";
 
@@ -139,6 +139,78 @@ async function channelProblem(db: D1Database, body: Record<string, unknown>): Pr
   return row ? null : "Unknown sales channel";
 }
 
+/** Rejects listed_on entries that are not known channels. */
+async function listedOnProblem(db: D1Database, body: Record<string, unknown>): Promise<string | null> {
+  const v = body.listed_on;
+  if (!Array.isArray(v) || !v.length) return null;
+  const { results } = await db.prepare("SELECT id FROM channels").all<{ id: string }>();
+  const known = new Set(results.map((r) => r.id));
+  const bad = v.filter((x) => !known.has(String(x)));
+  return bad.length ? `Unknown sales channel: ${bad.join(", ")}` : null;
+}
+
+const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const today = () => new Date().toISOString().slice(0, 10);
+const listOf = (raw: unknown): string[] => {
+  try {
+    const v = JSON.parse(String(raw ?? "[]"));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Put `col = val` into a cleaned field set, replacing what the client sent for it. */
+function force(clean: Clean, col: string, val: string | number | null) {
+  const i = clean.cols.indexOf(col);
+  if (i >= 0) clean.vals[i] = val;
+  else {
+    clean.cols.push(col);
+    clean.vals.push(val);
+  }
+}
+
+type Current = { status: string; listed_on_json: string; listed_at: string | null };
+
+/**
+ * Status rules for a save. Listed follows "Listed on": the first channel ticked lists the item
+ * (listed_at defaults to today), unticking the last one sends it back to Review. Picking New,
+ * Review or Kept by hand delists it. Sold only changes through /sell and /unsell.
+ * Returns an error message, or null after adjusting `clean`.
+ */
+function applyStatusRules(clean: Clean, body: Record<string, unknown>, cur: Current | null): string | null {
+  if (body.status === "listed") return "To list an item, tick where it is listed in “Listed on”";
+  if (body.status === "sold") return "Use the Sold dialog to mark an item sold";
+  const was = cur?.status ?? "new";
+  const asked = typeof body.status === "string" ? body.status : undefined;
+  if (was === "sold") {
+    if (asked !== undefined && asked !== "sold") return "Undo the sale first";
+    return null; // a sold item keeps its "Listed on" as a record; no status change
+  }
+  const listed = Array.isArray(body.listed_on) ? body.listed_on.map(String) : listOf(cur?.listed_on_json);
+  let next = was;
+  if (asked !== undefined) {
+    next = asked;
+    if (was === "listed" || listed.length) {
+      // Picked by hand: the item comes off every channel.
+      force(clean, "listed_on_json", "[]");
+      force(clean, "listed_at", null);
+    }
+  } else if (listed.length) {
+    next = "listed";
+    if (was !== "listed" && !("listed_at" in body)) force(clean, "listed_at", today());
+  } else if (was === "listed") {
+    next = "review";
+    force(clean, "listed_at", null);
+  }
+  if (next !== was || asked !== undefined) force(clean, "status", next);
+  if (next !== was) force(clean, "status_changed_at", new Date().toISOString());
+  // A new price or text on a listed item counts as dealing with it when it goes stale.
+  if (next === "listed" && was === "listed" && ["list_price", "vinted_text"].some((k) => k in body))
+    force(clean, "stale_checked_at", new Date().toISOString());
+  return null;
+}
+
 app.get("/api/channels", async (c) => {
   const { results } = await c.env.DB.prepare("SELECT id, label FROM channels ORDER BY position, label").all();
   return c.json(results);
@@ -168,6 +240,11 @@ app.post("/api/items", async (c) => {
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({}));
   const clean = cleanFields({ name: "New item", ...body });
   if (typeof clean === "string") return c.json({ error: clean }, 400);
+  const badListed = await listedOnProblem(c.env.DB, body);
+  if (badListed) return c.json({ error: badListed }, 400);
+  const ruled = applyStatusRules(clean, body, null);
+  if (ruled) return c.json({ error: ruled }, 400);
+  force(clean, "status_changed_at", new Date().toISOString());
   const next = await c.env.DB.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM items").first<{ id: number }>();
   const id = next!.id;
   const cols = ["id", ...clean.cols];
@@ -187,11 +264,17 @@ app.patch("/api/items/:id", async (c) => {
   const clean = cleanFields(body);
   if (typeof clean === "string") return c.json({ error: clean }, 400);
   if (!clean.cols.length) return c.json({ error: "Nothing to change" }, 400);
-  const badChannel = await channelProblem(c.env.DB, body);
+  const badChannel = (await channelProblem(c.env.DB, body)) ?? (await listedOnProblem(c.env.DB, body));
   if (badChannel) return c.json({ error: badChannel }, 400);
+  const cur = await c.env.DB.prepare("SELECT status, listed_on_json, listed_at FROM items WHERE id = ?")
+    .bind(id)
+    .first<Current>();
+  if (!cur) return c.json({ error: "Not found" }, 404);
+  const ruled = applyStatusRules(clean, body, cur);
+  if (ruled) return c.json({ error: ruled }, 400);
 
   const set = clean.cols.map((col) => `${col} = ?`).join(", ");
-  let sql = `UPDATE items SET ${set}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`;
+  let sql = `UPDATE items SET ${set}, updated_at = ${NOW_SQL} WHERE id = ?`;
   const args: (string | number | null)[] = [...clean.vals, id];
   if (typeof body.base_updated_at === "string") {
     sql += " AND updated_at = ?";
@@ -210,6 +293,12 @@ app.post("/api/items/:id/sell", async (c) => {
   const id = itemId(c.req.param("id"));
   if (!id) return c.json({ error: "Not found" }, 404);
   const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+  if (body.sold_on === undefined) {
+    // Listed on exactly one channel: that is where it sold.
+    const row = await c.env.DB.prepare("SELECT listed_on_json FROM items WHERE id = ?").bind(id).first<{ listed_on_json: string }>();
+    const on = listOf(row?.listed_on_json);
+    if (on.length === 1) body.sold_on = on[0];
+  }
   const clean = cleanFields({
     interest: body.interest ?? "none",
     sold_at: body.sold_at ?? new Date().toISOString().slice(0, 10),
@@ -224,6 +313,7 @@ app.post("/api/items/:id/sell", async (c) => {
   const res = await c.env.DB.prepare(
     `UPDATE items SET
        prev_status = CASE WHEN status = 'sold' THEN prev_status ELSE status END,
+       status_changed_at = CASE WHEN status = 'sold' THEN status_changed_at ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END,
        status = 'sold', interest = ?, sold_at = ?, sell_price = ?, sold_on = ?, ship_cost = ?,
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
      WHERE id = ?`,
@@ -238,7 +328,8 @@ app.post("/api/items/:id/unsell", async (c) => {
   const id = itemId(c.req.param("id"));
   if (!id) return c.json({ error: "Not found" }, 404);
   await c.env.DB.prepare(
-    `UPDATE items SET status = COALESCE(prev_status, 'to_list'), prev_status = NULL,
+    `UPDATE items SET status = COALESCE(prev_status, CASE WHEN listed_on_json != '[]' THEN 'listed' ELSE 'review' END),
+       prev_status = NULL, status_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
        sold_at = NULL, sell_price = NULL, sold_on = NULL, ship_cost = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
      WHERE id = ? AND status = 'sold'`,
   )
@@ -246,6 +337,50 @@ app.post("/api/items/:id/unsell", async (c) => {
     .run();
   const item = await loadItem(c.env.DB, id);
   return item ? c.json(item) : c.json({ error: "Not found" }, 404);
+});
+
+// "Checked, leave it" on a stale listing: it leaves Needs attention for another stale period.
+app.post("/api/items/:id/checked", async (c) => {
+  const id = itemId(c.req.param("id"));
+  if (!id) return c.json({ error: "Not found" }, 404);
+  const res = await c.env.DB.prepare(
+    `UPDATE items SET stale_checked_at = ${NOW_SQL}, updated_at = ${NOW_SQL} WHERE id = ? AND status = 'listed'`,
+  )
+    .bind(id)
+    .run();
+  if (!res.meta.changes) return c.json({ error: "Only a listed item can be marked as checked" }, 400);
+  return c.json(await loadItem(c.env.DB, id));
+});
+
+// App settings. Only known keys, each with its own check.
+const SETTINGS: Record<string, (v: unknown) => string | null> = {
+  stale_days: (v) => {
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 && n <= 365 ? String(n) : null;
+  },
+};
+async function readSettings(db: D1Database) {
+  const { results } = await db.prepare("SELECT key, value FROM settings").all<{ key: string; value: string }>();
+  const out: Record<string, number> = {};
+  for (const r of results) if (r.key in SETTINGS) out[r.key] = Number(r.value);
+  return out;
+}
+app.get("/api/settings", async (c) => c.json(await readSettings(c.env.DB)));
+app.put("/api/settings", async (c) => {
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== "object") return c.json({ error: "Expected JSON" }, 400);
+  const writes: D1PreparedStatement[] = [];
+  for (const [k, raw] of Object.entries(body)) {
+    const check = SETTINGS[k];
+    if (!check) return c.json({ error: `Unknown setting ${k}` }, 400);
+    const v = check(raw);
+    if (v === null) return c.json({ error: `${k} must be a whole number from 1 to 365` }, 400);
+    writes.push(
+      c.env.DB.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, v),
+    );
+  }
+  if (writes.length) await c.env.DB.batch(writes);
+  return c.json(await readSettings(c.env.DB));
 });
 
 // Delete an item for good: its row, its photo rows and every file it has in R2.

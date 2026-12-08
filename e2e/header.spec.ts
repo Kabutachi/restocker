@@ -1,12 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { resetDb, seedBase, createItem } from "./helpers/seed";
+import { resetDb, seedBase, createItem, dateMonthsAgo } from "./helpers/seed";
 
-// seedBase: 3 sold (€40 + €30 + €30), 1 for sale, 1 listed (€20), 1 kept.
+// seedBase: 3 sold (€40 + €30 + €30), 1 in review, 1 listed on Vinted today (€20), 1 kept.
+// Plus one listed on willhaben two months ago.
 test.beforeAll(async ({ playwright, baseURL }) => {
   resetDb();
   const api = await playwright.request.newContext({ baseURL, storageState: "e2e/.auth/state.json" });
   await seedBase(api);
-  await createItem(api, { name: "Willhaben jacket", status: "listed", list_price: 30, min_price: 25, where_sell: "willhaben", interest: "high" });
+  await createItem(api, { name: "Willhaben jacket", listed_on: ["willhaben"], listed_at: dateMonthsAgo(2), list_price: 30, min_price: 25, interest: "high" });
   await api.dispose();
 });
 
@@ -28,6 +29,21 @@ test("status tabs show counts and filter the grid", async ({ page }) => {
   await expect(stats).toContainText("Listed now");
   await expect(stats).toContainText("€50"); // list value 20 + 30
   await expect(stats).toContainText("willhaben 1");
+  await expect(stats).toContainText("Vinted 1");
+  await expect(stats).toContainText("Listed 30+ days");
+});
+
+test("Listed on and Listed since filters", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#filters summary", { hasText: "Listed on" }).click();
+  await page.locator("#g-lon").getByRole("button", { name: "willhaben" }).click();
+  await expect(page.locator("#grid .card")).toHaveCount(1);
+  await expect(page.locator("#grid .card")).toContainText("Willhaben jacket");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.locator("#filters summary", { hasText: "Listed since" }).click();
+  await page.locator("#g-age").getByRole("button", { name: "Under 7 days" }).click();
+  await expect(page.locator("#grid .card")).toHaveCount(1);
+  await expect(page.locator("#grid .card")).toContainText("Listed item");
 });
 
 test("counts follow the search, and the sold tab shows revenue", async ({ page }) => {

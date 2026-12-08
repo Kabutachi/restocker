@@ -56,13 +56,13 @@ export async function createSold(
  *  A jacket   sold 40, buy 10, list 50, this month
  *  B shoes    sold 30, buy 20, list 40, this month
  *  C untyped  sold 30, no buy, list 35, 2 months ago
- *  plus one to_list, one listed, one kept (kept is excluded from sell-through).
+ *  plus one in review, one listed, one kept (kept is excluded from sell-through).
  */
 export async function seedBase(api: APIRequestContext) {
   await createSold(api, { name: "Item A", type: "jacket", buy_price: 10, list_price: 50 }, { sell_price: 40, sold_at: dateMonthsAgo(0, 10) });
   await createSold(api, { name: "Item B", type: "shoes", buy_price: 20, list_price: 40 }, { sell_price: 30, sold_at: dateMonthsAgo(0, 11) });
   await createSold(api, { name: "Item C", list_price: 35 }, { sell_price: 30, sold_at: dateMonthsAgo(2, 15) });
-  await createItem(api, { name: "Todo item", status: "to_list" });
-  await createItem(api, { name: "Listed item", status: "listed", list_price: 20 });
+  await createItem(api, { name: "Todo item", status: "review" });
+  await createItem(api, { name: "Listed item", listed_on: ["vinted"], list_price: 20 });
   await createItem(api, { name: "Kept item", status: "kept" });
 }

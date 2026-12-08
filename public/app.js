@@ -2,11 +2,12 @@
 // Resale Stock — catalog + editor. Plain JS, no build step.
 
 // ---- vocabularies (from the original artifact) ---------------------------------
-const STATUS = [["to_list", "For sale"], ["listed", "Listed"], ["kept", "Keeping"], ["maybe_keep", "Maybe keep"], ["sold", "Sold"]];
+const STATUS = [["new", "New"], ["review", "Review"], ["listed", "Listed"], ["sold", "Sold"], ["kept", "Kept"]];
+const MANUAL = new Set(["new", "review", "kept"]); // picked by hand; Listed follows "Listed on", Sold uses the Sold dialog
 const INTEREST = [["none", "None"], ["low", "Low"], ["mid", "Medium"], ["high", "High"]];
 const WHEN = [["now", "List now"], ["spring", "Spring (Mar–May)"]];
 const MAT = [["leather", "Leather"], ["faux", "Leather look"]];
-const THEMES = [["trachten", "Trachten"], ["outdoor", "Ski & outdoor"]];
+const THEMES = [["trachten", "Trachten"], ["outdoor", "Ski & outdoor"], ["maybe-keep", "Maybe keep"]];
 const TYPES = [["jacket", "Jackets & coats"], ["trousers", "Jeans & trousers"], ["dress", "Dresses & skirts"], ["top", "Tops & blouses"], ["knit", "Knit & hoodies"], ["shoes", "Shoes"], ["bag", "Bags & belts"], ["swim", "Swimwear"], ["other", "Ties & other"]];
 const COLS = [["black", "Black", "#111"], ["white", "White / cream", "#f4f1e8"], ["grey", "Grey", "#8f9592"], ["brown", "Brown / beige", "#8a6040"], ["red", "Red", "#c8262c"], ["pink", "Pink", "#ef8fb4"], ["blue", "Blue / navy", "#2b4f8f"], ["green", "Green / olive", "#5f7a3a"], ["purple", "Purple", "#6f3fa8"], ["yellow", "Yellow / gold", "#e3b52a"], ["print", "Pattern", "linear-gradient(135deg,#c8262c 0 33%,#2b4f8f 33% 66%,#e3b52a 66%)"]];
 const TAGS = [...MAT, ...THEMES];
@@ -21,7 +22,7 @@ const NO_CHANNEL = "_none"; // filter value for sales with no channel recorded
 const onLabel = (id) => (id ? ON_NAME[id] || id : "Unknown");
 const shipOf = (x) => x.ship_cost ?? 0;
 
-// Editable fields, in form order. kind: text | long | num | int | select | picks
+// Editable fields, in form order. kind: text | long | num | int | date | select | picks
 const FIELDS = [
   { k: "name", label: "Name", kind: "text", wide: true, group: "Item" },
   { k: "brand", label: "Brand", kind: "text", group: "Item" },
@@ -30,7 +31,9 @@ const FIELDS = [
   { k: "pieces", label: "Pieces", kind: "int", group: "Item" },
   { k: "status", label: "Status", kind: "select", opts: STATUS, group: "Item" },
   { k: "season", label: "Season", kind: "select", opts: WHEN, group: "Item" },
-  { k: "where_sell", label: "Sell on", kind: "text", wide: true, group: "Item" },
+  { k: "listed_on", label: "Listed on", kind: "picks", opts: [], wide: true, group: "Item" },
+  { k: "listed_at", label: "Listed since", kind: "date", group: "Item" },
+  { k: "where_sell", label: "Plan to sell on", kind: "text", wide: true, group: "Item" },
   { k: "list_price", label: "List price €", kind: "num", group: "Prices" },
   { k: "min_price", label: "Min price €", kind: "num", group: "Prices" },
   { k: "buy_price", label: "Bought for €", kind: "num", group: "Prices" },
@@ -81,7 +84,7 @@ let ITEMS = [];
 let view = [];
 let curId = null; // item open in the dialog
 let ph = 0; // photo index
-const sel = { int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
+const sel = { lon: new Set(), age: new Set(), int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
 const byId = (id) => ITEMS.find((x) => x.id === id);
 function replaceItem(item) {
   const i = ITEMS.findIndex((x) => x.id === item.id);
@@ -157,11 +160,21 @@ document.addEventListener("keydown", (e) => {
 });
 
 const anyOf = (set, vals) => set.size === 0 || vals.some((v) => set.has(v));
+// Days an item has been listed, from listed_at (YYYY-MM-DD); null when the date is unknown.
+const listedDays = (it) => (it.listed_at ? Math.max(0, Math.round((Date.parse(today()) - Date.parse(it.listed_at)) / 864e5)) : null);
+const AGES = [["lt7", "Under 7 days"], ["7to30", "7 to 30 days"], ["gt30", "Over 30 days"], ["unknown", "Date not set"]];
+function ageOf(it) {
+  if (it.status !== "listed") return [];
+  const d = listedDays(it);
+  return [d == null ? "unknown" : d < 7 ? "lt7" : d <= 30 ? "7to30" : "gt30"];
+}
+makeChips("g-age", AGES, "age");
 // Everything but the status tab, so each tab can show its own count.
 function matching() {
   const q = $("q").value.trim().toLowerCase();
   return ITEMS.filter((it) =>
     anyOf(sel.int, [it.interest]) && anyOf(sel.when, [it.season]) &&
+    anyOf(sel.lon, it.listed_on || []) && anyOf(sel.age, ageOf(it)) &&
     anyOf(sel.on, it.status === "sold" ? [it.sold_on || NO_CHANNEL] : []) &&
     anyOf(sel.mat, it.tags) && anyOf(sel.type, [it.type]) && anyOf(sel.col, it.colors) && anyOf(sel.theme, it.tags) &&
     (!q || String(it.id) === q || [it.name, it.brand, it.size, it.vinted_text, it.note, it.owner_note, it.where_sell,
@@ -203,7 +216,8 @@ function headerStats(list) {
   const sold = list.filter((x) => x.status === "sold");
   const withBuy = sold.filter((x) => x.buy_price != null && x.sell_price != null);
   const profit = withBuy.length ? sum(withBuy, (x) => x.sell_price - x.buy_price - shipOf(x)) : null;
-  const where = (l) => splitBar("Where", countBy(l, (x) => { const c = guessChannel(x.where_sell); return c ? onLabel(c) : "Not set"; }));
+  // An item listed on two channels counts once on each.
+  const where = (l) => splitBar("Where", countBy(l.flatMap((x) => (x.listed_on && x.listed_on.length ? x.listed_on : [null])), (c) => (c ? onLabel(c) : "Not set")));
   if (tab === "sold") {
     const priced = sold.filter((x) => x.sell_price != null);
     return stat(n, "Sold") + stat(eur(sum(priced, (x) => x.sell_price)), "Revenue") +
@@ -212,15 +226,17 @@ function headerStats(list) {
       splitBar("Sold on", countBy(sold, (x) => onLabel(x.sold_on)));
   }
   if (tab === "all") {
-    const sale = list.filter((x) => x.status === "to_list" || x.status === "listed");
-    return stat(n, "Items") + stat(sale.length, "For sale or listed") + stat(eur(sum(sale, (x) => x.list_price)), "List value") +
+    const sale = list.filter((x) => x.status === "new" || x.status === "review" || x.status === "listed");
+    return stat(n, "Items") + stat(sale.length, "To sell") + stat(eur(sum(sale, (x) => x.list_price)), "List value") +
       stat(`${sold.length} <small>· ${eur(sum(sold, (x) => x.sell_price))}</small>`, "Sold") +
       (profit == null ? "" : stat(eur(profit), "Profit", profit >= 0 ? "pos" : "neg")) +
       splitBar("Status", STATUS.map(([v, l]) => [l, list.filter((x) => x.status === v).length]));
   }
-  const label = { to_list: "For sale", listed: "Listed now", kept: "Keeping", maybe_keep: "Maybe keep" }[tab] || ST_NAME[tab];
+  const label = { listed: "Listed now" }[tab] || ST_NAME[tab];
+  const old = list.filter((x) => (listedDays(x) ?? 0) > 30).length;
   return count(label) + stat(eur(sum(list, (x) => x.list_price)), "List value") + stat(eur(sum(list, (x) => x.min_price)), "Min total") +
-    (tab === "to_list" || tab === "listed" ? stat(hot, "With interest") + where(list) : "");
+    (tab === "listed" ? stat(old, "Listed 30+ days", old ? "neg" : "") + stat(hot, "With interest") + where(list) :
+      tab === "kept" ? "" : stat(hot, "With interest"));
 }
 
 function render() {
@@ -241,7 +257,7 @@ function render() {
     c.type = "button";
     c.className = "card " + it.status;
     const thumb = it.photos[0] && it.photos[0].thumb;
-    const badge = it.status === "to_list" ? "" : `<span class="st ${it.status}">${ST_NAME[it.status]}</span>`;
+    const badge = it.status === "review" ? "" : `<span class="st ${it.status}">${ST_NAME[it.status]}</span>`;
     const price = it.status === "sold"
       ? `<span class="tag">${eur(it.sell_price)}</span><span class="min">${esc(it.sold_at || "")}</span>` +
         (it.sold_on ? `<span class="min">${esc(onLabel(it.sold_on))}</span>` : "")
@@ -357,7 +373,7 @@ function invalid(diff) {
 function fmt(k, v) {
   const f = FIELD[k];
   if (v === null || v === "" || (Array.isArray(v) && !v.length)) return "—";
-  if (f.kind === "picks") return v.map((x) => COL_NAME[x] || TAG_NAME[x] || x).join(", ");
+  if (f.kind === "picks") return v.map((x) => COL_NAME[x] || TAG_NAME[x] || ON_NAME[x] || x).join(", ");
   if (f.kind === "select") return (f.opts.find(([o]) => o === v) || [v, v])[1];
   if (f.kind === "num") return Number.isFinite(v) ? eur(v) : String(v);
   return String(v);
@@ -367,14 +383,18 @@ function fieldHtml(f, it) {
   const v = it[f.k];
   let input;
   if (f.kind === "select") {
+    // Status: New, Review and Kept are picked here. Listed and Sold are shown, not picked.
     const locked = f.k === "status" && it.status === "sold";
-    const opts = f.k === "status" && !locked ? f.opts.filter(([o]) => o !== "sold") : f.opts;
-    input = `<select data-k="${f.k}"${locked ? ' disabled title="Use “Undo sale” to change"' : ""}>` +
+    const opts = f.k === "status" && !locked ? f.opts.filter(([o]) => MANUAL.has(o) || o === it.status) : f.opts;
+    const tip = locked ? "Use “Undo sale” to change" : "";
+    input = `<select data-k="${f.k}"${locked ? ` disabled title="${tip}"` : ""}>` +
       opts.map(([o, l]) => `<option value="${esc(o)}"${(v ?? "") === o ? " selected" : ""}>${esc(l)}</option>`).join("") + `</select>`;
   } else if (f.kind === "picks") {
     input = `<div class="picks" data-k="${f.k}">` + f.opts.map(([o, l, col]) =>
       `<button type="button" class="chip" data-v="${esc(o)}" aria-pressed="${(v || []).includes(o)}">` +
       (col ? `<span class="sw" style="background:${col}"></span>` : "") + `${esc(l)}</button>`).join("") + `</div>`;
+  } else if (f.kind === "date") {
+    input = `<input type="date" data-k="${f.k}" value="${esc(v)}">`;
   } else if (f.kind === "long") {
     input = `<textarea data-k="${f.k}" rows="${f.copy ? 5 : 3}">${esc(v)}</textarea>`;
   } else {
@@ -543,7 +563,7 @@ function openSell() {
   $("s-int").value = it.interest;
   $("s-on").innerHTML = [["", "Not set"], ...CHANNELS.map((ch) => [ch.id, ch.label])]
     .map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
-  $("s-on").value = guessChannel(it.where_sell);
+  $("s-on").value = it.listed_on && it.listed_on.length === 1 ? it.listed_on[0] : guessChannel(it.where_sell);
   $("s-ship").value = "";
   $("sellerr").hidden = true;
   $("selldlg").showModal();
@@ -1205,7 +1225,7 @@ function renderSold() {
   const withCost = sold.filter((x) => x.sell_price != null && x.buy_price != null);
   // Same formula as the header: shipping paid comes off the profit.
   const profit = withCost.length ? sum(withCost, (x) => x.sell_price - x.buy_price - shipOf(x)) : null;
-  const forSale = ITEMS.filter((x) => x.status === "to_list" || x.status === "listed").length;
+  const forSale = ITEMS.filter((x) => x.status === "new" || x.status === "review" || x.status === "listed").length;
   const both = sold.filter((x) => x.sell_price != null && x.list_price);
   const listSum = sum(both, (x) => x.list_price);
   out.innerHTML = `<div class="mgrid">` +
@@ -1261,6 +1281,8 @@ route();
     [CHANNELS, ITEMS] = await Promise.all([api("/api/channels"), api("/api/items")]);
     ON_NAME = NAME(CHANNELS.map((ch) => [ch.id, ch.label]));
     FIELD.sold_on.opts = [["", "Unknown"], ...CHANNELS.map((ch) => [ch.id, ch.label])];
+    FIELD.listed_on.opts = CHANNELS.map((ch) => [ch.id, ch.label]);
+    makeChips("g-lon", CHANNELS.map((ch) => [ch.id, ch.label]), "lon");
     makeChips("g-on", [...CHANNELS.map((ch) => [ch.id, ch.label]), [NO_CHANNEL, "Unknown"]], "on");
     loaded = true;
     render();
