@@ -81,7 +81,7 @@ let ITEMS = [];
 let view = [];
 let curId = null; // item open in the dialog
 let ph = 0; // photo index
-const sel = { st: new Set(), int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
+const sel = { int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
 const byId = (id) => ITEMS.find((x) => x.id === id);
 function replaceItem(item) {
   const i = ITEMS.findIndex((x) => x.id === item.id);
@@ -107,12 +107,12 @@ function makeChips(gid, list, key) {
     b.onclick = () => {
       sel[key].has(v) ? sel[key].delete(v) : sel[key].add(v);
       b.setAttribute("aria-pressed", sel[key].has(v));
+      pillLabels();
       render();
     };
     g.append(b);
   }
 }
-makeChips("g-st", STATUS, "st");
 makeChips("g-int", INTEREST, "int");
 makeChips("g-when", WHEN, "when");
 makeChips("g-mat", MAT, "mat");
@@ -120,15 +120,55 @@ makeChips("g-type", TYPES, "type");
 makeChips("g-col", COLS, "col");
 makeChips("g-theme", THEMES, "theme");
 
+// Status tabs: one status at a time, or All. Counts follow the search and the other filters.
+let tab = "all";
+const TABS = [["all", "All"], ...STATUS];
+function makeTabs() {
+  $("tabs").innerHTML = TABS.map(([v, label]) =>
+    `<button type="button" class="tab" data-tab="${v}" aria-pressed="${v === tab}">` +
+    (v === "all" ? "" : `<span class="dot ${v}"></span>`) + `${esc(label)} <b data-count="${v}">0</b></button>`).join("");
+  $("tabs").onclick = (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (!b) return;
+    tab = b.dataset.tab;
+    $("tabs").querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.tab === tab)));
+    b.scrollIntoView({ block: "nearest", inline: "nearest" });
+    render();
+  };
+}
+makeTabs();
+
+// Filter dropdowns: the pill shows how many options are picked; one open at a time.
+const dds = [...document.querySelectorAll("#filters details.dd")];
+function pillLabels() {
+  for (const d of dds) {
+    const n = d.dataset.key.split(",").reduce((t, k) => t + sel[k].size, 0);
+    const s = d.querySelector("summary");
+    s.dataset.base ??= s.textContent;
+    s.textContent = n ? `${s.dataset.base} · ${n}` : s.dataset.base;
+    d.classList.toggle("on", n > 0);
+  }
+}
+dds.forEach((d) => d.addEventListener("toggle", () => { if (d.open) dds.forEach((o) => o !== d && (o.open = false)); }));
+document.addEventListener("click", (e) => { if (!e.target.closest("#filters details.dd")) dds.forEach((d) => (d.open = false)); });
+document.addEventListener("keydown", (e) => {
+  const d = dds.find((x) => x.open);
+  if (e.key === "Escape" && d) { d.open = false; d.querySelector("summary").focus(); }
+});
+
 const anyOf = (set, vals) => set.size === 0 || vals.some((v) => set.has(v));
-function filtered() {
+// Everything but the status tab, so each tab can show its own count.
+function matching() {
   const q = $("q").value.trim().toLowerCase();
-  const r = ITEMS.filter((it) =>
-    anyOf(sel.st, [it.status]) && anyOf(sel.int, [it.interest]) && anyOf(sel.when, [it.season]) &&
+  return ITEMS.filter((it) =>
+    anyOf(sel.int, [it.interest]) && anyOf(sel.when, [it.season]) &&
     anyOf(sel.on, it.status === "sold" ? [it.sold_on || NO_CHANNEL] : []) &&
     anyOf(sel.mat, it.tags) && anyOf(sel.type, [it.type]) && anyOf(sel.col, it.colors) && anyOf(sel.theme, it.tags) &&
     (!q || String(it.id) === q || [it.name, it.brand, it.size, it.vinted_text, it.note, it.owner_note, it.where_sell,
       it.colors.join(" "), TYPE_NAME[it.type], it.sold_on && onLabel(it.sold_on)].join(" ").toLowerCase().includes(q)));
+}
+function filtered(base = matching()) {
+  const r = tab === "all" ? base.slice() : base.filter((x) => x.status === tab);
   const s = $("sort").value;
   const price = (x) => (x.status === "sold" ? x.sell_price : x.list_price) ?? 0;
   if (s === "hi") r.sort((a, b) => price(b) - price(a) || a.id - b.id);
@@ -139,20 +179,59 @@ function filtered() {
   return r;
 }
 
-function render() {
-  view = filtered();
-  const sale = view.filter((x) => x.status === "to_list" || x.status === "listed");
-  const sold = view.filter((x) => x.status === "sold");
-  const sum = (list, f) => list.reduce((t, x) => t + (f(x) ?? 0), 0);
+// Header numbers for the tab in view. stat(value, label, cls) is one figure with its caption.
+const stat = (v, label, cls) => `<div class="stat"><b${cls ? ` class="${cls}"` : ""}>${v}</b><span>${esc(label)}</span></div>`;
+// A thin stacked bar with a legend, e.g. where listed items are or where sold ones went.
+function splitBar(label, rows) {
+  rows = rows.filter((r) => r[1] > 0).sort((x, y) => y[1] - x[1]);
+  const total = rows.reduce((t, r) => t + r[1], 0);
+  if (!total) return "";
+  return `<div class="split" data-testid="split"><div class="bar">` +
+    rows.map(([, n], i) => `<span class="s${Math.min(i, 3)}" style="width:${(n / total) * 100}%"></span>`).join("") +
+    `</div><span>${esc(label)}: ` + rows.map(([name, n], i) => (i ? " · " : "") + (i ? "" : "<b>") + `${esc(name)} ${n}` + (i ? "" : "</b>")).join("") + `</span></div>`;
+}
+function countBy(list, key) {
+  const m = new Map();
+  for (const x of list) { const k = key(x); m.set(k, (m.get(k) || 0) + 1); }
+  return [...m];
+}
+function headerStats(list) {
+  const sum = (l, f) => l.reduce((t, x) => t + (f(x) ?? 0), 0);
+  const n = list.length, pieces = sum(list, (x) => x.pieces);
+  const count = (lbl) => stat(`${n} <small>· ${pieces} ${pieces === 1 ? "piece" : "pieces"}</small>`, lbl);
+  const hot = list.filter((x) => x.interest === "high" || x.interest === "mid").length;
+  const sold = list.filter((x) => x.status === "sold");
   const withBuy = sold.filter((x) => x.buy_price != null && x.sell_price != null);
-  const nk = view.filter((x) => x.status === "kept").length, nm = view.filter((x) => x.status === "maybe_keep").length;
-  $("stats").innerHTML =
-    `<span><b>${sale.length}</b> for sale · ${sum(sale, (x) => x.pieces)} pieces</span>` +
-    `<span>List <b>${eur(sum(sale, (x) => x.list_price))}</b></span><span>Min <b>${eur(sum(sale, (x) => x.min_price))}</b></span>` +
-    `<span><b>${sold.length}</b> sold · <b>${eur(sum(sold, (x) => x.sell_price))}</b></span>` +
-    (withBuy.length ? `<span>Profit <b>${eur(sum(withBuy, (x) => x.sell_price - x.buy_price - shipOf(x)))}</b> (${withBuy.length} with cost)</span>` : "") +
-    `<span><b>${nk}</b> keeping · <b>${nm}</b> maybe</span>` +
-    (view.length === ITEMS.length ? "" : `<span>${view.length} of ${ITEMS.length} shown</span>`);
+  const profit = withBuy.length ? sum(withBuy, (x) => x.sell_price - x.buy_price - shipOf(x)) : null;
+  const where = (l) => splitBar("Where", countBy(l, (x) => { const c = guessChannel(x.where_sell); return c ? onLabel(c) : "Not set"; }));
+  if (tab === "sold") {
+    const priced = sold.filter((x) => x.sell_price != null);
+    return stat(n, "Sold") + stat(eur(sum(priced, (x) => x.sell_price)), "Revenue") +
+      stat(eur(profit), profit == null ? "Profit" : `Profit (${withBuy.length} with cost)`, profit == null ? "" : profit >= 0 ? "pos" : "neg") +
+      stat(priced.length ? eur(Math.round((sum(priced, (x) => x.sell_price) / priced.length) * 100) / 100) : "—", "Average price") +
+      splitBar("Sold on", countBy(sold, (x) => onLabel(x.sold_on)));
+  }
+  if (tab === "all") {
+    const sale = list.filter((x) => x.status === "to_list" || x.status === "listed");
+    return stat(n, "Items") + stat(sale.length, "For sale or listed") + stat(eur(sum(sale, (x) => x.list_price)), "List value") +
+      stat(`${sold.length} <small>· ${eur(sum(sold, (x) => x.sell_price))}</small>`, "Sold") +
+      (profit == null ? "" : stat(eur(profit), "Profit", profit >= 0 ? "pos" : "neg")) +
+      splitBar("Status", STATUS.map(([v, l]) => [l, list.filter((x) => x.status === v).length]));
+  }
+  const label = { to_list: "For sale", listed: "Listed now", kept: "Keeping", maybe_keep: "Maybe keep" }[tab] || ST_NAME[tab];
+  return count(label) + stat(eur(sum(list, (x) => x.list_price)), "List value") + stat(eur(sum(list, (x) => x.min_price)), "Min total") +
+    (tab === "to_list" || tab === "listed" ? stat(hot, "With interest") + where(list) : "");
+}
+
+function render() {
+  const base = matching();
+  view = filtered(base);
+  for (const [v] of TABS) {
+    const el = $("tabs").querySelector(`[data-count="${v}"]`);
+    if (el) el.textContent = v === "all" ? base.length : base.filter((x) => x.status === v).length;
+  }
+  $("stats").innerHTML = headerStats(view);
+  $("shown").textContent = view.length === ITEMS.length ? "" : `${view.length} of ${ITEMS.length} shown`;
 
   const g = $("grid");
   g.innerHTML = "";
@@ -183,6 +262,8 @@ function render() {
 $("reset").onclick = () => {
   Object.values(sel).forEach((s) => s.clear());
   document.querySelectorAll(".chip[aria-pressed]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  dds.forEach((d) => (d.open = false));
+  pillLabels();
   $("q").value = "";
   $("sort").value = "id";
   render();
