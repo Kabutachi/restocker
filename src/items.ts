@@ -35,6 +35,28 @@ const FIELDS: Record<string, { col: string; kind: Kind; values?: readonly string
   tags: { col: "tags_json", kind: "json" },
 };
 
+/** Tags that ship with the app (ids). The client shows them with their labels. */
+export const BUILTIN_TAGS = ["leather", "faux", "trachten", "outdoor", "maybe-keep"] as const;
+
+/** What makes two tags the same tag: case, spaces, hyphens and other punctuation are ignored. */
+export function tagKey(s: string): string {
+  return s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** Trim and collapse spaces, drop empty tags and repeats (by tagKey), keep the first spelling. */
+export function tidyTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const t = raw.replace(/\s+/g, " ").trim();
+    const k = tagKey(t);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out;
+}
+
 const NOT_NULL = new Set(["name", "season", "status", "interest", "pieces"]);
 
 export type Clean = { cols: string[]; vals: (string | number | null)[] };
@@ -65,7 +87,7 @@ export function cleanFields(body: Record<string, unknown>): Clean | string {
     } else {
       if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x.length <= 40) || raw.length > 30)
         return `${field} must be a list of short words`;
-      v = JSON.stringify(raw);
+      v = JSON.stringify(field === "tags" ? tidyTags(raw) : raw);
     }
     cols.push(f.col);
     vals.push(v);
