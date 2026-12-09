@@ -37,7 +37,9 @@ const FIELDS = [
   { k: "list_price", label: "List price €", kind: "num", group: "Prices" },
   { k: "min_price", label: "Min price €", kind: "num", group: "Prices" },
   { k: "buy_price", label: "Bought for €", kind: "num", group: "Prices" },
-  { k: "sell_price", label: "Sold for €", kind: "num", group: "Prices" },
+  // soldOnly: shown in the form only once the item is sold (the Sold… dialog fills them first)
+  { k: "sell_price", label: "Sold for €", kind: "num", group: "Prices", soldOnly: true },
+  { k: "sold_at", label: "Sold date", kind: "date", group: "Prices", soldOnly: true },
   { k: "sold_on", label: "Sold on", kind: "select", opts: [["", "Unknown"]], group: "Prices", soldOnly: true },
   { k: "ship_cost", label: "Shipping paid €", kind: "num", group: "Prices", soldOnly: true },
   { k: "interest", label: "Interest", kind: "select", opts: INTEREST, group: "Buyer interest" },
