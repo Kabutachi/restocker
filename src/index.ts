@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { COOKIE_NAME, SESSION_SECONDS, makeToken, passwordMatches, tokenValid } from "./auth";
-import { MERGE_FIELDS, cleanFields, isEmptyField, toItem, type Clean } from "./items";
+import { BUILTIN_TAGS, MERGE_FIELDS, cleanFields, isEmptyField, tagKey, toItem, type Clean } from "./items";
 // Only `version` is bundled (named JSON import); bump it in package.json for each release.
 import { version } from "../package.json";
 
@@ -149,6 +149,31 @@ async function listedOnProblem(db: D1Database, body: Record<string, unknown>): P
   return bad.length ? `Unknown sales channel: ${bad.join(", ")}` : null;
 }
 
+/**
+ * A tag that differs from an existing one only in case, spacing or punctuation is saved with the
+ * existing spelling, so "Vintage", "vintage " and "VIN-TAGE" stay one tag.
+ */
+async function canonTags(db: D1Database, clean: Clean) {
+  const i = clean.cols.indexOf("tags_json");
+  if (i < 0) return;
+  const tags = listOf(clean.vals[i]) as string[];
+  if (!tags.length) return;
+  const { results } = await db
+    .prepare("SELECT DISTINCT j.value AS tag FROM items, json_each(CASE WHEN json_valid(items.tags_json) THEN items.tags_json ELSE '[]' END) j WHERE j.type = 'text'")
+    .all<{ tag: string }>();
+  const known = new Map<string, string>();
+  for (const t of [...BUILTIN_TAGS, ...results.map((r) => r.tag)]) if (!known.has(tagKey(t))) known.set(tagKey(t), t);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of tags) {
+    const c = known.get(tagKey(t)) ?? t;
+    if (seen.has(c)) continue;
+    seen.add(c);
+    out.push(c);
+  }
+  clean.vals[i] = JSON.stringify(out);
+}
+
 const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const today = () => new Date().toISOString().slice(0, 10);
 const listOf = (raw: unknown): string[] => {
@@ -254,6 +279,7 @@ app.post("/api/items", async (c) => {
   if (badListed) return c.json({ error: badListed }, 400);
   const ruled = applyStatusRules(clean, body, null);
   if (ruled) return c.json({ error: ruled }, 400);
+  await canonTags(c.env.DB, clean);
   force(clean, "status_changed_at", new Date().toISOString());
   const next = await c.env.DB.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM items").first<{ id: number }>();
   const id = next!.id;
@@ -282,6 +308,7 @@ app.patch("/api/items/:id", async (c) => {
   if (!cur) return c.json({ error: "Not found" }, 404);
   const ruled = applyStatusRules(clean, body, cur);
   if (ruled) return c.json({ error: ruled }, 400);
+  await canonTags(c.env.DB, clean);
 
   const set = clean.cols.map((col) => `${col} = ?`).join(", ");
   let sql = `UPDATE items SET ${set}, updated_at = ${NOW_SQL} WHERE id = ?`;

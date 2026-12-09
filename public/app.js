@@ -22,7 +22,7 @@ const NO_CHANNEL = "_none"; // filter value for sales with no channel recorded
 const onLabel = (id) => (id ? ON_NAME[id] || id : "Unknown");
 const shipOf = (x) => x.ship_cost ?? 0;
 
-// Editable fields, in form order. kind: text | long | num | int | date | select | picks
+// Editable fields, in form order. kind: text | long | num | int | date | select | picks | tags
 const FIELDS = [
   { k: "name", label: "Name", kind: "text", wide: true, group: "Item" },
   { k: "brand", label: "Brand", kind: "text", group: "Item" },
@@ -46,7 +46,7 @@ const FIELDS = [
   { k: "views", label: "Views", kind: "int", group: "Buyer interest" },
   { k: "likes", label: "Likes", kind: "int", group: "Buyer interest" },
   { k: "colors", label: "Colours", kind: "picks", opts: COLS, wide: true, group: "Tags" },
-  { k: "tags", label: "Material & theme", kind: "picks", opts: TAGS, wide: true, group: "Tags" },
+  { k: "tags", label: "Tags", kind: "tags", opts: TAGS, wide: true, group: "Tags" },
   { k: "vinted_text", label: "Vinted listing text", kind: "long", wide: true, group: "Texts", copy: true },
   { k: "note", label: "Note", kind: "long", wide: true, group: "Texts" },
   { k: "owner_note", label: "Owner's price note", kind: "long", wide: true, group: "Texts" },
@@ -86,7 +86,7 @@ let ITEMS = [];
 let view = [];
 let curId = null; // item open in the dialog
 let ph = 0; // photo index
-const sel = { lon: new Set(), age: new Set(), int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set() };
+const sel = { lon: new Set(), age: new Set(), int: new Set(), when: new Set(), on: new Set(), mat: new Set(), type: new Set(), col: new Set(), theme: new Set(), tag: new Set() };
 const byId = (id) => ITEMS.find((x) => x.id === id);
 function replaceItem(item) {
   const i = ITEMS.findIndex((x) => x.id === item.id);
@@ -179,8 +179,9 @@ function matching() {
     anyOf(sel.lon, it.listed_on || []) && anyOf(sel.age, ageOf(it)) &&
     anyOf(sel.on, it.status === "sold" ? [it.sold_on || NO_CHANNEL] : []) &&
     anyOf(sel.mat, it.tags) && anyOf(sel.type, [it.type]) && anyOf(sel.col, it.colors) && anyOf(sel.theme, it.tags) &&
+    anyOf(sel.tag, it.tags) &&
     (!q || String(it.id) === q || [it.name, it.brand, it.size, it.vinted_text, it.note, it.owner_note, it.where_sell,
-      it.colors.join(" "), TYPE_NAME[it.type], it.sold_on && onLabel(it.sold_on)].join(" ").toLowerCase().includes(q)));
+      it.colors.join(" "), it.tags.map(tagLabel).join(" "), TYPE_NAME[it.type], it.sold_on && onLabel(it.sold_on)].join(" ").toLowerCase().includes(q)));
 }
 function filtered(base = matching()) {
   const r = tab === "all" ? base.slice() : base.filter((x) => x.status === tab);
@@ -242,6 +243,7 @@ function headerStats(list) {
 }
 
 function render() {
+  refreshTagFilter();
   const base = matching();
   view = filtered(base);
   for (const [v] of TABS) {
@@ -344,6 +346,8 @@ function showPhotos() {
 // form values ⇄ item values
 function norm(f, v) {
   if (f.kind === "picks") return Array.isArray(v) ? f.opts.map(([o]) => o).filter((o) => v.includes(o)) : [];
+  // Tags: built-in ones in their fixed order, then the item's own in the order they were added.
+  if (f.kind === "tags") return Array.isArray(v) ? [...f.opts.map(([o]) => o).filter((o) => v.includes(o)), ...v.filter((x) => !TAG_NAME[x])] : [];
   if (v === undefined || v === null || v === "") return f.k === "name" ? "" : null;
   if (f.kind === "num" || f.kind === "int") return typeof v === "number" ? v : Number(String(v).replace(",", "."));
   return typeof v === "string" ? v.trim() || (f.k === "name" ? "" : null) : v;
@@ -353,7 +357,7 @@ function readForm() {
   for (const f of FIELDS) {
     const el = document.querySelector(`#info [data-k="${f.k}"]`);
     if (!el) continue;
-    if (f.kind === "picks") out[f.k] = norm(f, [...el.querySelectorAll('[aria-pressed="true"]')].map((b) => b.dataset.v));
+    if (f.kind === "picks" || f.kind === "tags") out[f.k] = norm(f, [...el.querySelectorAll('[aria-pressed="true"]')].map((b) => b.dataset.v));
     else out[f.k] = norm(f, el.value);
   }
   return out;
@@ -375,7 +379,7 @@ function invalid(diff) {
 function fmt(k, v) {
   const f = FIELD[k];
   if (v === null || v === "" || (Array.isArray(v) && !v.length)) return "—";
-  if (f.kind === "picks") return v.map((x) => COL_NAME[x] || TAG_NAME[x] || ON_NAME[x] || x).join(", ");
+  if (f.kind === "picks" || f.kind === "tags") return v.map((x) => COL_NAME[x] || TAG_NAME[x] || ON_NAME[x] || x).join(", ");
   if (f.kind === "select") return (f.opts.find(([o]) => o === v) || [v, v])[1];
   if (f.kind === "num") return Number.isFinite(v) ? eur(v) : String(v);
   return String(v);
@@ -395,6 +399,13 @@ function fieldHtml(f, it) {
     input = `<div class="picks" data-k="${f.k}">` + f.opts.map(([o, l, col]) =>
       `<button type="button" class="chip" data-v="${esc(o)}" aria-pressed="${(v || []).includes(o)}">` +
       (col ? `<span class="sw" style="background:${col}"></span>` : "") + `${esc(l)}</button>`).join("") + `</div>`;
+  } else if (f.kind === "tags") {
+    // Built-in tags toggle like other chips; the item's own tags follow, then "+" to add one.
+    const own = (v || []).filter((x) => !TAG_NAME[x]);
+    input = `<div class="picks tags" data-k="${f.k}">` +
+      [...f.opts.map(([o, l]) => [o, l, (v || []).includes(o)]), ...own.map((x) => [x, x, true])].map(([o, l, on]) =>
+        `<button type="button" class="chip" data-v="${esc(o)}" aria-pressed="${on}">${esc(l)}</button>`).join("") +
+      `<button type="button" class="chip addtag" aria-label="Add tag" title="Add tag">+</button></div>`;
   } else if (f.kind === "date") {
     input = `<input type="date" data-k="${f.k}" value="${esc(v)}">`;
   } else if (f.kind === "long") {
@@ -405,7 +416,7 @@ function fieldHtml(f, it) {
   }
   const copy = f.copy ? `<div class="btns"><button class="btn" type="button" id="copy">Copy text</button></div>` : "";
   // Chip groups sit in a <div>: inside a <label>, a tap on the caption would toggle the first chip.
-  const tag = f.kind === "picks" ? "div" : "label";
+  const tag = f.kind === "picks" || f.kind === "tags" ? "div" : "label";
   return `<${tag} class="f${f.wide ? " wide" : ""}${f.copy ? " vinted" : ""}" data-field="${f.k}"><span>${esc(f.label)}</span>${input}</${tag}>${copy}`;
 }
 
@@ -435,10 +446,11 @@ function fill() {
     `<button class="btn pri" type="button" id="save" disabled>Save…</button></div></div>`;
 
   const info = $("info");
-  info.querySelectorAll(".picks .chip").forEach((b) => (b.onclick = () => {
+  info.querySelectorAll(".picks .chip:not(.addtag)").forEach((b) => (b.onclick = () => {
     b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true");
     onEdit();
   }));
+  info.querySelector(".addtag").onclick = openTagAdd;
   $("copy").onclick = async (e) => {
     const ta = info.querySelector('[data-k="vinted_text"]');
     try {
@@ -557,6 +569,146 @@ $("ok").onclick = async () => {
     $("ok").disabled = false;
   }
 };
+
+// ---- tags ----------------------------------------------------------------------
+// Two tags are the same tag when they differ only in case, spaces or punctuation (the server uses the same rule).
+const tagKey = (s) => String(s).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+const tagLabel = (t) => TAG_NAME[t] || t;
+
+// Every built-in tag and every tag in use, with how many items in the catalogue carry it.
+function allTags() {
+  const n = new Map(TAGS.map(([v]) => [v, 0]));
+  for (const it of ITEMS) for (const t of it.tags) n.set(t, (n.get(t) || 0) + 1);
+  return [...n].map(([v, count]) => ({ v, label: tagLabel(v), count, keys: [...new Set([tagKey(v), tagKey(tagLabel(v))])] }));
+}
+
+function editDistance(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++)
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+// Near misses: a plural (s / es) or a typo (1 letter off, 2 for words of 8+ letters).
+function closeKeys(a, b) {
+  if (a === b) return false;
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  if (l === s + "s" || l === s + "es") return true;
+  if (s.length < 3) return false;
+  return editDistance(a, b) <= (l.length >= 8 ? 2 : 1);
+}
+
+/** What the typed text matches: `exact` (same tag), `close` (near misses), `list` (tags to suggest). */
+function tagMatch(text, skip) {
+  const k = tagKey(text);
+  const tags = allTags().filter((t) => !skip.has(t.v));
+  const byUse = (a, b) => b.count - a.count || a.label.localeCompare(b.label);
+  if (!k) return { k, exact: null, close: [], list: tags.sort(byUse).slice(0, 12) };
+  const exact = allTags().find((t) => t.keys.includes(k)) || null;
+  const close = exact ? [] : tags.filter((t) => t.keys.some((tk) => closeKeys(k, tk))).sort(byUse);
+  const list = tags.filter((t) => t !== exact && !close.includes(t) && t.keys.some((tk) => tk.includes(k)))
+    .sort((a, b) => Number(b.keys.some((x) => x.startsWith(k))) - Number(a.keys.some((x) => x.startsWith(k))) || byUse(a, b))
+    .slice(0, 8);
+  return { k, exact, close, list };
+}
+
+// "+" in the Tags field: type to see matching tags; a new name is created unless it is close to one that exists.
+function openTagAdd() {
+  const field = $("info").querySelector('[data-field="tags"]');
+  let box = field.querySelector(".tagbox");
+  if (box) return closeTagAdd();
+  box = document.createElement("div");
+  box.className = "tagbox";
+  box.innerHTML = `<input type="text" maxlength="40" placeholder="Tag name" autocomplete="off" aria-label="New tag">` +
+    `<div class="tagsug"></div>`;
+  field.append(box);
+  const input = box.querySelector("input");
+  const picks = field.querySelector(".picks");
+  const onItem = () => new Set([...picks.querySelectorAll('.chip[aria-pressed="true"]')].map((b) => b.dataset.v));
+  const opt = (t) => `<button type="button" class="chip tagopt" data-v="${esc(t.v)}">${esc(t.label)}` +
+    (t.count ? ` <small>${t.count}</small>` : "") + `</button>`;
+  let m;
+  const show = () => {
+    const text = input.value.replace(/\s+/g, " ").trim();
+    m = tagMatch(text, onItem());
+    let html = "";
+    if (m.exact && onItem().has(m.exact.v)) html += `<p class="tagnote">“${esc(m.exact.label)}” is already on this item.</p>`;
+    else if (m.exact) html += `<div class="tagrow">${opt(m.exact)}</div>`;
+    else if (m.close.length)
+      html += `<div class="tagwarn" role="alert"><p>“${esc(text)}” is close to ${m.close.length === 1 ? "an existing tag" : "existing tags"}. Use ${m.close.length === 1 ? "it" : "one of them"} instead?</p>` +
+        `<div class="tagrow">${m.close.map(opt).join("")}</div>` +
+        `<button type="button" class="btn tagnew" data-new="${esc(text)}">Create “${esc(text)}” anyway</button></div>`;
+    if (m.list.length) html += `<div class="tagrow">${m.list.map(opt).join("")}</div>`;
+    if (!m.exact && !m.close.length && text)
+      html += `<div class="tagrow"><button type="button" class="chip tagnew" data-new="${esc(text)}">+ Create “${esc(text)}”</button></div>`;
+    box.querySelector(".tagsug").innerHTML = html;
+  };
+  box.querySelector(".tagsug").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (b) addTag(b.dataset.v ?? b.dataset.new);
+  };
+  input.oninput = show;
+  input.onkeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault(); // keep the item dialog open
+      closeTagAdd();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (m.exact && !onItem().has(m.exact.v)) addTag(m.exact.v);
+      else if (!m.exact && !m.close.length && m.k) addTag(input.value);
+      // Close to an existing tag: Enter does nothing, the warning asks for a choice.
+    }
+  };
+  show();
+  input.focus();
+  box.scrollIntoView({ block: "center" }); // on phones the Save bar would cover it
+}
+function closeTagAdd() {
+  const box = $("info").querySelector('[data-field="tags"] .tagbox');
+  if (box) box.remove();
+}
+function addTag(raw) {
+  const v = raw.replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!tagKey(v)) return;
+  const picks = $("info").querySelector('[data-field="tags"] .picks');
+  let b = [...picks.querySelectorAll(".chip[data-v]")].find((x) => x.dataset.v === v);
+  if (!b) {
+    b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.dataset.v = v;
+    b.textContent = v;
+    b.onclick = () => {
+      b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true");
+      onEdit();
+    };
+    picks.querySelector(".addtag").before(b);
+  }
+  b.setAttribute("aria-pressed", "true");
+  closeTagAdd();
+  onEdit();
+  picks.querySelector(".addtag").focus();
+}
+
+// The Tags filter lists the tags people added (built-in ones sit in the rows above).
+let tagFilterSig = null;
+function refreshTagFilter() {
+  const own = [...new Set(ITEMS.flatMap((it) => it.tags).filter((t) => !TAG_NAME[t]))].sort((a, b) => a.localeCompare(b));
+  const sig = own.join("\n");
+  if (sig === tagFilterSig) return;
+  tagFilterSig = sig;
+  for (const t of [...sel.tag]) if (!own.includes(t)) sel.tag.delete(t);
+  const g = $("g-tag");
+  g.innerHTML = "";
+  makeChips("g-tag", own.map((t) => [t, t]), "tag");
+  [...g.children].forEach((b, i) => b.setAttribute("aria-pressed", String(sel.tag.has(own[i]))));
+  g.hidden = !own.length;
+  pillLabels();
+}
 
 // ---- sold / undo ---------------------------------------------------------------
 $("s-int").innerHTML = INTEREST.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");

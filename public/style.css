@@ -233,6 +233,16 @@ legend{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--
 .f.changed>span::after{content:" •";color:var(--accent);font-weight:800}
 .picks{display:flex;flex-wrap:wrap;gap:6px}
 .picks .chip{font-size:12px;padding:4px 9px}
+.picks .addtag{font-size:15px;line-height:1;padding:3px 10px;border-style:dashed}
+.tagbox{display:grid;gap:8px;margin-top:2px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.tagbox input{width:100%}
+.tagsug{display:grid;gap:8px}
+.tagrow{display:flex;flex-wrap:wrap;gap:6px}
+.tagrow .chip{font-size:12px;padding:4px 9px}
+.tagrow .chip small{color:var(--muted);font-weight:600}
+.tagnote,.tagwarn p{margin:0;font-size:12px;color:var(--muted)}
+.tagwarn{display:grid;gap:8px;justify-items:start;padding:8px;border-radius:8px;background:color-mix(in srgb,var(--tag) 22%,transparent);border:1px solid var(--tag)}
+.tagwarn p{color:var(--ink)}
 .money{display:flex;gap:14px;flex-wrap:wrap;font:600 14px var(--f-num);color:var(--muted)}
 .money b{color:var(--ink);font-size:16px}
 .money .pos{color:var(--now)} .money .neg{color:var(--danger)}
