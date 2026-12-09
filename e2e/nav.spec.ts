@@ -26,7 +26,7 @@ test("AC-2: clicking Sold stats shows the stats view and hides the catalogue", a
   await expect(page).toHaveURL(/#\/sold$/);
   await expect(page.locator("#soldview")).toBeVisible();
   await expect(page.locator("#grid")).toBeHidden();
-  await expect(page.locator("#g-st")).toBeHidden();
+  await expect(page.locator("#tabs")).toBeHidden();
   await expect(page.locator("#q")).toBeHidden();
   await expect(nav.getByRole("link", { name: "Sold stats" })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("link", { name: "Catalogue" })).not.toHaveAttribute("aria-current", "page");

@@ -7,6 +7,7 @@ Versions follow [semantic versioning](https://semver.org). The version lives in 
 - **Item statuses** are now New, Review, Listed, Sold and Kept (migration 0004). "For sale" items became Review; "Maybe keep" became Review with a **Maybe keep** tag. New items start as New.
 - **Listed on** in the item form: tick each channel an item is up on, with a **Listed since** date. The first tick makes the item Listed, unticking the last sends it back to Review, and picking New, Review or Kept by hand delists it. Listed items from before had their channels guessed from "Sell on" (now **Plan to sell on**), with the date unknown. The Sold dialog starts on the listed channel.
 - API groundwork for stale listings: `stale_checked_at`, `POST /api/items/:id/checked`, and `GET`/`PUT /api/settings` with `stale_days` (14).
+- **Catalogue header** redone. Status tabs (All, New, Review, Listed, Sold, Kept) show how many items each has, following the search and filters, and pick which items the grid shows. Under them, the numbers change with the tab: list value and min total for items not yet sold, plus where they are listed and how many have been up 30+ days on Listed; revenue, profit, average price and a split by channel for Sold. The filter rows became dropdown buttons that show how many options are picked, with new **Listed on** and **Listed since** filters.
 
 - **Item window** is almost full screen: photos on the left 40%, all fields on the right 60% with their own scrolling and the Save bar pinned at the bottom. On phones it is full screen with the photo on top.
 

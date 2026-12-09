@@ -36,11 +36,8 @@
 <div class="content">
 <header>
   <div class="wrap">
-    <div class="top">
-      <h1>Resale Stock</h1>
-      <div class="stats" id="stats"></div>
-    </div>
     <div class="controls">
+      <h1>Catalogue</h1>
       <input type="search" id="q" placeholder="Search brand, item, colour…" aria-label="Search">
       <select id="sort" aria-label="Sort">
         <option value="id">Sort: list order</option>
@@ -50,21 +47,23 @@
         <option value="upd">Recently edited</option>
         <option value="sold">Recently sold</option>
       </select>
+      <button class="btn pri" id="new" type="button">+ New item</button>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Status"></nav>
+    <div class="stats" id="stats" data-testid="header-stats"></div>
+    <div class="filters" id="filters">
+      <details class="dd" data-key="lon"><summary class="pill">Listed on</summary><div class="ddp"><div class="row" id="g-lon"></div></div></details>
+      <details class="dd" data-key="age"><summary class="pill">Listed since</summary><div class="ddp"><div class="row" id="g-age"></div></div></details>
+      <details class="dd" data-key="int"><summary class="pill">Interest</summary><div class="ddp"><div class="row" id="g-int"></div></div></details>
+      <details class="dd" data-key="when"><summary class="pill">Season</summary><div class="ddp"><div class="row" id="g-when"></div></div></details>
+      <details class="dd" data-key="on"><summary class="pill">Sold on</summary><div class="ddp"><div class="row" id="g-on"></div></div></details>
+      <details class="dd" data-key="type"><summary class="pill">Type</summary><div class="ddp"><div class="row" id="g-type"></div></div></details>
+      <details class="dd" data-key="col"><summary class="pill">Colour</summary><div class="ddp"><div class="row" id="g-col"></div></div></details>
+      <details class="dd" data-key="mat,theme"><summary class="pill">Material &amp; theme</summary><div class="ddp">
+        <div class="row" id="g-mat"></div><div class="row" id="g-theme"></div></div></details>
       <button class="ghost" id="reset" type="button">Clear filters</button>
-      <button class="btn pri" id="new" type="button">+ New item</button>    </div>
-    <div class="row" id="g-st"><span class="lbl">Status</span></div>
-    <div class="row" id="g-int"><span class="lbl">Interest</span></div>
-    <div class="row" id="g-when"><span class="lbl">Season</span></div>
-    <div class="row" id="g-on"><span class="lbl">Sold on</span></div>
-    <details class="more">
-      <summary>More filters: material, type, colour, theme ▾</summary>
-      <div class="rows">
-        <div class="row" id="g-mat"><span class="lbl">Material</span></div>
-        <div class="row" id="g-type"><span class="lbl">Type</span></div>
-        <div class="row" id="g-col"><span class="lbl">Colour</span></div>
-        <div class="row" id="g-theme"><span class="lbl">Theme</span></div>
-      </div>
-    </details>
+      <span class="shown" id="shown"></span>
+    </div>
   </div>
 </header>
 
