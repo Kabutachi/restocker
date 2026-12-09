@@ -833,8 +833,6 @@ function bgRemove(blob, onProgress) {
     bgWorker.postMessage({ id, blob, config });
   });
 }
-// Plain backgrounds for cut-out photos. Grey and black suit white or light items. Keep in step with .pvbg .sw in style.css.
-const BG_COLORS = { white: "#ffffff", grey: "#b5b5b3", black: "#111111" };
 /** The cut-out item placed on a plain colour, as a new canvas. */
 function onColor(cut, color) {
   const c = Object.assign(document.createElement("canvas"), { width: cut.width, height: cut.height });
@@ -973,14 +971,18 @@ function dropUnsureParts(d, w, h, alpha) {
 }
 
 // ---- new photos: preview each one, then upload ----------------------------------
-// One photo at a time: the preview shows the photo; picking White, Grey or Black swaps in the cut-out
-// on that colour. Approve uploads what is shown, Skip drops this photo, Cancel drops the rest.
+// One photo at a time: the preview shows the photo; picking Colour swaps in the cut-out on the colour from
+// the picker. Approve uploads what is shown, Skip drops this photo, Cancel drops the rest.
 let pvBg = "original"; // remembered from the previous photo
+// The picked colour is remembered on this device, so the next session starts with it.
+const BG_KEY = "photo-bg-color";
+const pvColor = () => $("pvcolor").value;
+try { const c = localStorage.getItem(BG_KEY); if (/^#[0-9a-f]{6}$/i.test(c || "")) $("pvcolor").value = c; } catch {}
 let pv = null; // { base, cut, auto, cutJob, erasing, erased, resolve }
 const bgRadios = () => document.querySelectorAll('#pvbg input[name="pvbg"]');
 const bgChoice = () => document.querySelector('#pvbg input[name="pvbg"]:checked').value;
 const setBgChoice = (v) => { document.querySelector(`#pvbg input[value="${v}"]`).checked = true; };
-const setBgDisabled = (on) => bgRadios().forEach((r) => { r.disabled = on; });
+const setBgDisabled = (on) => { bgRadios().forEach((r) => { r.disabled = on; }); $("pvcolor").disabled = on; };
 /** True when a plain background is chosen and the cut-out is ready. */
 const pvPlain = () => bgChoice() !== "original" && !!(pv && pv.cut);
 function pvRender() {
@@ -988,7 +990,7 @@ function pvRender() {
   if (out.width !== base.width || out.height !== base.height) Object.assign(out, { width: base.width, height: base.height });
   const ctx = out.getContext("2d");
   if (pvPlain()) {
-    ctx.fillStyle = BG_COLORS[bgChoice()];
+    ctx.fillStyle = pvColor();
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(pv.cut, 0, 0);
   } else ctx.drawImage(base, 0, 0);
@@ -1059,7 +1061,7 @@ for (const ev of ["pointerup", "pointercancel"]) $("pvcv").addEventListener(ev, 
   if (pvLast) $("pvreset").disabled = false;
   pvLast = null;
 });
-// The cut-out is made once per photo; switching between White, Grey and Black only changes the colour behind it.
+// The cut-out is made once per photo; changing the colour only changes what is behind it.
 function pvStartCut() {
   if (pv.cut || pv.cutJob) return;
   const job = pv;
@@ -1087,6 +1089,13 @@ bgRadios().forEach((r) => r.addEventListener("change", () => {
   else if (!pv.cut) $("pvstatus").textContent = "";
   pvUpdate();
 }));
+// Touching the swatch opens the system colour picker; any colour picked there selects Colour.
+$("pvcolor").addEventListener("input", () => {
+  if (!pv) return;
+  if (bgChoice() !== "color") { setBgChoice("color"); pvBg = "color"; pvStartCut(); }
+  pvUpdate();
+});
+$("pvcolor").addEventListener("change", () => { try { localStorage.setItem(BG_KEY, pvColor()); } catch {} });
 const pvDone = (answer) => { if (pv) pv.resolve(answer); };
 $("pvok").onclick = () => pvDone("ok");
 $("pvskip").onclick = () => pvDone("skip");
@@ -1124,7 +1133,7 @@ $("addph").addEventListener("change", async (e) => {
     if (answer === "cancel") break;
     if (answer === "skip") continue;
     // With a plain background, upload the cut-out on that colour and keep the untouched photo as the original.
-    const plain = pvPlain() ? onColor(pv.cut, BG_COLORS[bgChoice()]) : null;
+    const plain = pvPlain() ? onColor(pv.cut, pvColor()) : null;
     pvErase(false);
     $("pvok").disabled = $("pvskip").disabled = $("pverase").disabled = $("pvreset").disabled = true;
     setBgDisabled(true);

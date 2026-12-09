@@ -1,4 +1,4 @@
-// New-photo preview: the Background choice (Original / White / Grey / Black).
+// New-photo preview: the Background choice (Original / Colour with a colour picker).
 // The background model (~44 MB, downloaded from imgly) is blocked here, so this covers the choice itself,
 // the failure path and uploading the original. The real cut-out is checked by hand in a browser.
 import { test, expect } from "@playwright/test";
@@ -24,22 +24,25 @@ test.afterAll(async ({ playwright, baseURL }) => {
   await api.dispose();
 });
 
-test("preview offers Original, White, Grey and Black; a failed cut-out falls back to Original", async ({ page, request }) => {
+test("preview offers Original and a colour picker; a failed cut-out falls back to Original", async ({ page, request }) => {
   await page.route("**/staticimgly.com/**", (r) => r.abort());
   await page.goto("/");
   await page.locator(".card").first().click();
   await page.locator("#addph").setInputFiles({ name: "tank.jpg", mimeType: "image/jpeg", buffer: JPEG });
 
   const bg = page.getByRole("group", { name: "Background" });
-  for (const name of ["Original", "White", "Grey", "Black"]) await expect(bg.getByRole("radio", { name })).toBeVisible();
+  for (const name of ["Original", "Colour"]) await expect(bg.getByRole("radio", { name })).toBeVisible();
+  for (const name of ["White", "Grey", "Black"]) await expect(bg.getByRole("radio", { name })).toHaveCount(0);
+  await expect(bg.getByLabel("Background colour")).toHaveValue("#ffffff");
   await expect(bg.getByRole("radio", { name: "Original" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
 
-  // Grey needs the cut-out: Approve waits for it; when the model can't load, the preview says so and goes back to Original.
-  await bg.getByText("Grey").click();
+  // Picking a colour selects Colour and needs the cut-out: when the model can't load, the preview says so and goes back to Original.
+  await bg.getByLabel("Background colour").fill("#3366cc");
   await expect(page.locator("#pvstatus")).toContainText("Could not remove the background");
   await expect(bg.getByRole("radio", { name: "Original" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await expect(bg.getByLabel("Background colour")).toHaveValue("#3366cc");
 
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(page.locator("#phprev")).toBeHidden();
