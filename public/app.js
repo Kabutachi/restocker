@@ -418,7 +418,8 @@ function fill() {
       `${it.sold_on ? ` via <b>${esc(onLabel(it.sold_on))}</b>` : ""}</span>` +
       `<button class="btn" type="button" id="unsell">Undo sale</button></div>` : "";
   $("info").innerHTML =
-    `<div class="sub">#${it.id}${idx >= 0 ? ` · ${idx + 1} of ${view.length} shown` : ""} · ${ST_NAME[it.status]}</div>` +
+    `<div class="sub">#${it.id}${idx >= 0 ? ` · ${idx + 1} of ${view.length} shown` : ""} · ${ST_NAME[it.status]}` +
+    `${it.merged_from && it.merged_from.length ? ` · merged from ${it.merged_from.map((d) => "#" + d).join(", ")}` : ""}</div>` +
     `<h2>${esc(it.name)}</h2>` + banner +
     groups.map((g) => `<fieldset><legend>${esc(g)}</legend><div class="fgrid">` +
       FIELDS.filter((f) => f.group === g && (!f.soldOnly || it.status === "sold")).map((f) => fieldHtml(f, it)).join("") +
@@ -427,6 +428,7 @@ function fill() {
     `<div class="savebar"><div class="btns">` +
     `<button class="btn" type="button" id="pv">‹ Prev</button><button class="btn" type="button" id="nx">Next ›</button>` +
     (it.status !== "sold" ? `<button class="btn" type="button" id="sell">Sold…</button>` : "") +
+    `<button class="btn" type="button" id="dup">Duplicate…</button>` +
     `<button class="btn danger" type="button" id="del">Delete…</button>` +
     `</div><div class="btns"><span class="dirty" id="dirty" hidden>Unsaved changes</span>` +
     `<button class="btn" type="button" id="revert" hidden>Discard</button>` +
@@ -454,6 +456,7 @@ function fill() {
   if ($("sell")) $("sell").onclick = openSell;
   if ($("unsell")) $("unsell").onclick = unsell;
   $("del").onclick = deleteItem;
+  $("dup").onclick = openMerge;
   onEdit();
   showPhotos();
 }
@@ -497,7 +500,7 @@ $("x").onclick = () => okToLeave() && dlg.close();
 dlg.addEventListener("cancel", (e) => { if (!okToLeave()) e.preventDefault(); });
 dlg.addEventListener("click", (e) => { if (e.target === dlg && okToLeave()) dlg.close(); });
 document.addEventListener("keydown", (e) => {
-  if (!dlg.open || $("approve").open || $("selldlg").open) return;
+  if (!dlg.open || $("approve").open || $("selldlg").open || $("mergedlg").open) return;
   if (e.target.closest("input,textarea,select")) return;
   const n = byId(curId).photos.length;
   if (e.key === "ArrowRight" && n > 1) { ph = (ph + 1) % n; showPhotos(); }
@@ -638,6 +641,128 @@ async function deleteItem() {
     toast(e.message);
   }
 }
+
+// ---- merge duplicates ----------------------------------------------------------
+// The item open in the dialog is merged with another copy of the same thing. The user picks which one stays
+// (main); the other's photos move to main and it is hidden as a duplicate. For each field filled on the
+// duplicate but empty on main, a checkbox asks whether to copy it over.
+const MERGE_FIELDS = ["name", "brand", "size", "type", "where_sell", "list_price", "min_price", "buy_price",
+  "interest", "views", "likes", "colors", "tags", "listed_on", "vinted_text", "note", "owner_note"];
+const blankField = (k, it) => {
+  const v = norm(FIELD[k], it[k]);
+  return v === null || v === "" || (Array.isArray(v) && !v.length) || (k === "interest" && v === "none") || (k === "name" && v === "New item");
+};
+let merge = null; // { a: current item id, b: other item id, main: id of the one kept }
+
+function openMerge() {
+  if (isDirty()) return toast("Save or discard your changes first");
+  const it = byId(curId);
+  merge = { a: it.id, b: null, main: it.id };
+  $("m-pickhint").textContent = `Pick the other copy of #${it.id} ${it.name}. Closest names first.`;
+  $("m-q").value = "";
+  $("m-pick").hidden = false;
+  $("m-compare").hidden = true;
+  $("m-ok").hidden = true;
+  $("m-back").textContent = "Cancel";
+  $("mergeerr").hidden = true;
+  mergeList();
+  $("mergedlg").showModal();
+  $("m-q").focus();
+}
+function mergeList() {
+  const q = $("m-q").value.trim().toLowerCase().replace(/^#/, "");
+  // With no search, items sharing the most words (name, brand, size, type) with this one come first.
+  const words = (x) => new Set([x.name, x.brand, x.size, x.type].join(" ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1));
+  const mine = words(byId(merge.a));
+  const score = (x) => [...words(x)].filter((w) => mine.has(w)).length;
+  const hits = ITEMS.filter((x) => x.id !== merge.a && (!q || String(x.id) === q ||
+    [x.name, x.brand, x.size, TYPE_NAME[x.type]].join(" ").toLowerCase().includes(q)))
+    .map((x) => [x, String(x.id) === q ? 1e6 : score(x)])
+    .sort((x, y) => y[1] - x[1] || x[0].id - y[0].id).slice(0, 30).map(([x]) => x);
+  $("m-list").innerHTML = hits.length ? hits.map((x) =>
+    `<button type="button" class="mrow" data-id="${x.id}">${mergeThumb(x)}<span><b>#${x.id} ${esc(x.name)}</b>` +
+    `<small>${esc([x.brand, x.size, ST_NAME[x.status]].filter(Boolean).join(" · "))} · ${x.photos.length} photo${x.photos.length === 1 ? "" : "s"}</small></span></button>`).join("")
+    : `<p class="sub">No other item matches.</p>`;
+}
+const mergeThumb = (x) => x.photos.length ? `<img src="${esc(x.photos[0].thumb)}" alt="">` : `<span class="nothumb"></span>`;
+$("m-q").addEventListener("input", mergeList);
+$("m-list").onclick = (e) => {
+  const b = e.target.closest("[data-id]");
+  if (!b) return;
+  merge.b = Number(b.dataset.id);
+  // A sold item has to stay: merging it away would drop the sale from the stats.
+  merge.main = byId(merge.b).status === "sold" && byId(merge.a).status !== "sold" ? merge.b : merge.a;
+  $("m-pick").hidden = true;
+  $("m-compare").hidden = false;
+  $("m-ok").hidden = false;
+  $("m-back").textContent = "Back";
+  mergeCompare();
+};
+function mergeCompare() {
+  const main = byId(merge.main), dup = byId(merge.main === merge.a ? merge.b : merge.a);
+  $("m-pair").innerHTML = [merge.a, merge.b].map((id) => {
+    const x = byId(id);
+    return `<label class="mcard${id === merge.main ? " on" : ""}"><input type="radio" name="m-main" value="${id}"${id === merge.main ? " checked" : ""}>` +
+      `${mergeThumb(x)}<span><b>#${x.id} ${esc(x.name)}</b><small>${esc(ST_NAME[x.status])} · ${x.photos.length} photo${x.photos.length === 1 ? "" : "s"}</small>` +
+      `<em>${id === merge.main ? "Main: kept" : "Duplicate: hidden"}</em></span></label>`;
+  }).join("");
+  const rows = MERGE_FIELDS.filter((k) => !blankField(k, dup) && blankField(k, main));
+  $("m-fields").innerHTML = rows.length
+    ? `<p class="sub">Filled on #${dup.id} but empty on #${main.id}. Tick the ones to copy:</p>` +
+      `<table class="diff mfields"><tbody>` + rows.map((k) =>
+        `<tr><td><input type="checkbox" data-k="${k}" id="m-f-${k}" checked></td>` +
+        `<th><label for="m-f-${k}">${esc(FIELD[k].label)}</label></th><td class="new">${esc(fmt(k, norm(FIELD[k], dup[k])))}</td></tr>`).join("") +
+      `</tbody></table>`
+    : `<p class="sub">Nothing to copy: every field filled on #${dup.id} is empty there or already filled on #${main.id}.</p>`;
+  const n = dup.photos.length;
+  $("m-summary").textContent = `${n ? `${n} photo${n === 1 ? "" : "s"} move${n === 1 ? "s" : ""} from #${dup.id} to #${main.id}. ` : ""}` +
+    `#${dup.id} is marked as a duplicate of #${main.id} and hidden from the catalogue.`;
+  const blocked = dup.status === "sold";
+  $("mergeerr").hidden = !blocked;
+  if (blocked) $("mergeerr").textContent = `#${dup.id} is sold. Keep it as the main item, or undo its sale first.`;
+  $("m-ok").disabled = blocked;
+}
+$("m-pair").addEventListener("change", (e) => {
+  if (e.target.name !== "m-main") return;
+  merge.main = Number(e.target.value);
+  mergeCompare();
+});
+$("m-back").onclick = () => {
+  if ($("m-compare").hidden) return $("mergedlg").close();
+  $("m-pick").hidden = false;
+  $("m-compare").hidden = true;
+  $("m-ok").hidden = true;
+  $("m-back").textContent = "Cancel";
+  $("mergeerr").hidden = true;
+};
+$("m-ok").onclick = async () => {
+  const main = byId(merge.main), dup = byId(merge.main === merge.a ? merge.b : merge.a);
+  const fields = {};
+  $("m-fields").querySelectorAll("input[data-k]:checked").forEach((c) => {
+    const k = c.dataset.k;
+    fields[k] = norm(FIELD[k], dup[k]);
+    if (k === "listed_on" && dup.listed_at) fields.listed_at = dup.listed_at;
+  });
+  $("m-ok").disabled = true;
+  try {
+    const r = await api(`/api/items/${main.id}/merge`, {
+      method: "POST",
+      body: JSON.stringify({ from: dup.id, fields, base_updated_at: main.updated_at }),
+    });
+    ITEMS = ITEMS.filter((x) => x.id !== dup.id);
+    replaceItem(r.item);
+    $("mergedlg").close();
+    curId = main.id;
+    ph = 0;
+    render();
+    fill();
+    toast(`Merged #${dup.id} into #${main.id}`);
+  } catch (e) {
+    $("mergeerr").textContent = e.message;
+    $("mergeerr").hidden = false;
+    $("m-ok").disabled = false;
+  }
+};
 
 // ---- photos: resize in the browser, then upload --------------------------------
 async function decode(file) {

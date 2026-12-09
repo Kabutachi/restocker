@@ -4,6 +4,7 @@ Versions follow [semantic versioning](https://semver.org). The version lives in 
 
 ## Unreleased
 
+- **Duplicate…** button in the item dialog merges two copies of the same item (migration 0005). Pick the other copy (closest names first, or search), then pick which one to keep as main. Every field filled on the duplicate but empty on main is listed with a tick box to copy it over. The duplicate's photos, with their files and pre-background originals, move to main after its own photos. The duplicate stays in the database with `duplicate_of` pointing at main and drops out of the catalogue and stats; main shows "merged from #N". A sold item can only be the main one.
 - The item form shows **Sold for**, **Sold date**, **Sold on** and **Shipping paid** only for sold items. Before a sale they stay hidden; the Sold dialog fills them and they appear once the sale is saved. **Undo sale** hides them again.
 - **Item statuses** are now New, Review, Listed, Sold and Kept (migration 0004). "For sale" items became Review; "Maybe keep" became Review with a **Maybe keep** tag. New items start as New.
 - **Listed on** in the item form: tick each channel an item is up on, with a **Listed since** date. The first tick makes the item Listed, unticking the last sends it back to Review, and picking New, Review or Kept by hand delists it. Listed items from before had their channels guessed from "Sell on" (now **Plan to sell on**), with the date unknown. The Sold dialog starts on the listed channel.
