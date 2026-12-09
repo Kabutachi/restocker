@@ -107,7 +107,7 @@
   </div>
 </dialog>
 
-<!-- new photo: preview, optional plain background (white / grey / black), approve -->
+<!-- new photo: preview, optional plain background in any colour, approve -->
 <dialog id="phprev" class="small" aria-label="New photo">
   <div class="pane">
     <h3 id="pvtitle">New photo</h3>
@@ -115,9 +115,7 @@
     <fieldset class="pvbg" id="pvbg">
       <legend>Background</legend>
       <label><input type="radio" name="pvbg" value="original" checked> Original</label>
-      <label><input type="radio" name="pvbg" value="white"><span class="sw" data-bg="white"></span> White</label>
-      <label><input type="radio" name="pvbg" value="grey"><span class="sw" data-bg="grey"></span> Grey</label>
-      <label><input type="radio" name="pvbg" value="black"><span class="sw" data-bg="black"></span> Black</label>
+      <label><input type="radio" name="pvbg" value="color"><input type="color" id="pvcolor" value="#ffffff" aria-label="Background colour" title="Pick a colour"> Colour</label>
     </fieldset>
     <div class="btns" id="pvtools" hidden>
       <button class="btn" id="pverase" type="button" aria-pressed="false">Erase leftovers</button>
