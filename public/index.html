@@ -145,6 +145,29 @@
   </div>
 </dialog>
 
+<!-- merge duplicates: pick the other copy, pick the main one, pick fields to copy -->
+<dialog id="mergedlg" class="small" aria-label="Merge duplicates">
+  <div class="pane">
+    <h3>Merge duplicates</h3>
+    <div id="m-pick">
+      <p class="sub" id="m-pickhint"></p>
+      <input type="search" id="m-q" placeholder="Search name, brand or #id" aria-label="Find the duplicate" autocomplete="off">
+      <div class="mlist" id="m-list"></div>
+    </div>
+    <div id="m-compare" hidden>
+      <p class="sub">Pick the item to keep. The other one is marked as a duplicate and hidden from the catalogue.</p>
+      <div class="mpair" id="m-pair"></div>
+      <div id="m-fields"></div>
+      <p class="sub" id="m-summary"></p>
+    </div>
+    <p class="err" id="mergeerr" hidden></p>
+    <div class="btns">
+      <button class="btn" id="m-back" type="button">Cancel</button>
+      <button class="btn pri" id="m-ok" type="button" hidden>Merge</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- sold -->
 <dialog id="selldlg" class="small" aria-label="Mark as sold">
   <form class="pane" id="sellform" method="dialog">

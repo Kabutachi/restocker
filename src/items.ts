@@ -101,3 +101,23 @@ export function toItem(r: Row, photos: Row[]) {
     })),
   };
 }
+
+/**
+ * Fields a merge may copy from the duplicate to the main item, and only into a main field that is still empty.
+ * Status, season, pieces and the sale fields are left out: they describe this copy of the item, not the thing.
+ */
+export const MERGE_FIELDS = [
+  "name", "brand", "size", "type", "where_sell", "list_price", "min_price", "buy_price",
+  "interest", "views", "likes", "colors", "tags", "listed_on", "listed_at", "vinted_text", "note", "owner_note",
+] as const;
+
+/** True when a main item's field counts as empty for a merge ("New item" is the name a blank item gets). */
+export function isEmptyField(field: string, raw: unknown): boolean {
+  const col = FIELDS[field]?.col;
+  if (!col) return false;
+  const v = (raw as Row)[col];
+  if (v === null || v === undefined || v === "" || v === "[]") return true;
+  if (field === "interest") return v === "none";
+  if (field === "name") return v === "New item";
+  return false;
+}

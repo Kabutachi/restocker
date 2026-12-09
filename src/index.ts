@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { COOKIE_NAME, SESSION_SECONDS, makeToken, passwordMatches, tokenValid } from "./auth";
-import { cleanFields, toItem, type Clean } from "./items";
+import { MERGE_FIELDS, cleanFields, isEmptyField, toItem, type Clean } from "./items";
 // Only `version` is bundled (named JSON import); bump it in package.json for each release.
 import { version } from "../package.json";
 
@@ -119,11 +119,11 @@ app.post("/api/logout", (c) => {
 async function loadItem(db: D1Database, id: number) {
   const row = await db.prepare("SELECT * FROM items WHERE id = ?").bind(id).first();
   if (!row) return null;
-  const { results } = await db
-    .prepare("SELECT * FROM photos WHERE item_id = ? ORDER BY position, created_at")
-    .bind(id)
-    .all();
-  return toItem(row, results);
+  const [photos, dups] = await db.batch([
+    db.prepare("SELECT * FROM photos WHERE item_id = ? ORDER BY position, created_at").bind(id),
+    db.prepare("SELECT id FROM items WHERE duplicate_of = ? ORDER BY id").bind(id),
+  ]);
+  return { ...toItem(row, photos.results as Record<string, unknown>[]), merged_from: dups.results.map((d) => (d as { id: number }).id) };
 }
 
 function itemId(raw: string): number | null {
@@ -216,18 +216,28 @@ app.get("/api/channels", async (c) => {
   return c.json(results);
 });
 
+// The catalogue: items merged into another one as duplicates are left out.
 app.get("/api/items", async (c) => {
-  const [items, photos] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT * FROM items ORDER BY id"),
+  const [items, photos, dups] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT * FROM items WHERE duplicate_of IS NULL ORDER BY id"),
     c.env.DB.prepare("SELECT * FROM photos ORDER BY item_id, position, created_at"),
+    c.env.DB.prepare("SELECT id, duplicate_of FROM items WHERE duplicate_of IS NOT NULL ORDER BY id"),
   ]);
+  const mergedFrom = new Map<unknown, number[]>();
+  for (const d of dups.results as { id: number; duplicate_of: number }[])
+    mergedFrom.set(d.duplicate_of, [...(mergedFrom.get(d.duplicate_of) ?? []), d.id]);
   const byItem = new Map<unknown, Record<string, unknown>[]>();
   for (const p of photos.results as Record<string, unknown>[]) {
     const list = byItem.get(p.item_id) ?? [];
     list.push(p);
     byItem.set(p.item_id, list);
   }
-  return c.json((items.results as Record<string, unknown>[]).map((r) => toItem(r, byItem.get(r.id) ?? [])));
+  return c.json(
+    (items.results as Record<string, unknown>[]).map((r) => ({
+      ...toItem(r, byItem.get(r.id) ?? []),
+      merged_from: mergedFrom.get(r.id) ?? [],
+    })),
+  );
 });
 
 app.get("/api/items/:id", async (c) => {
@@ -409,6 +419,89 @@ app.delete("/api/items/:id", async (c) => {
   const all = [...keys];
   for (let i = 0; i < all.length; i += 1000) await c.env.PHOTOS.delete(all.slice(i, i + 1000));
   return c.json({ ok: true, id, files: all.length });
+});
+
+// Merge a duplicate into this item (the main one). Body: { from: <duplicate id>, fields: {...}, base_updated_at? }.
+// `fields` are values the user chose to copy from the duplicate; each must go into a field that is empty on main.
+// The duplicate's photos (R2 files and rows) move to main, after main's own. The duplicate stays as a record
+// with duplicate_of = main and drops out of the catalogue. Files are copied first and the old ones deleted last,
+// so a failure part-way leaves spare files, never photo rows that point at missing files.
+app.post("/api/items/:id/merge", async (c) => {
+  const into = itemId(c.req.param("id"));
+  if (!into) return c.json({ error: "Not found" }, 404);
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body) return c.json({ error: "Expected JSON" }, 400);
+  const from = itemId(String(body.from ?? ""));
+  if (!from) return c.json({ error: "Pick the duplicate item" }, 400);
+  if (from === into) return c.json({ error: "An item cannot be merged into itself" }, 400);
+  const [mainRow, dupRow] = await Promise.all(
+    [into, from].map((id) => c.env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(id).first<Record<string, unknown>>()),
+  );
+  if (!mainRow) return c.json({ error: `Item #${into} not found` }, 404);
+  if (!dupRow) return c.json({ error: `Item #${from} not found` }, 404);
+  if (mainRow.duplicate_of != null) return c.json({ error: `#${into} is already merged into #${mainRow.duplicate_of}` }, 400);
+  if (dupRow.duplicate_of != null) return c.json({ error: `#${from} is already merged into #${dupRow.duplicate_of}` }, 400);
+  if (dupRow.status === "sold")
+    return c.json({ error: `#${from} is sold. Keep the sold one as the main item, or undo its sale first.` }, 400);
+  if (typeof body.base_updated_at === "string" && body.base_updated_at !== mainRow.updated_at)
+    return c.json({ error: "This item was changed on another device. Reload to see the latest." }, 409);
+
+  const fields = (body.fields && typeof body.fields === "object" ? body.fields : {}) as Record<string, unknown>;
+  for (const k of Object.keys(fields)) {
+    if (!(MERGE_FIELDS as readonly string[]).includes(k)) return c.json({ error: `${k} cannot be copied in a merge` }, 400);
+    if (!isEmptyField(k, mainRow)) return c.json({ error: `${k} is already filled on #${into}` }, 400);
+  }
+  if ("listed_at" in fields && !("listed_on" in fields)) return c.json({ error: "listed_at is copied only with listed_on" }, 400);
+  const clean = cleanFields(fields);
+  if (typeof clean === "string") return c.json({ error: clean }, 400);
+  const badListed = await listedOnProblem(c.env.DB, fields);
+  if (badListed) return c.json({ error: badListed }, 400);
+  if (clean.cols.length) {
+    const ruled = applyStatusRules(clean, fields, mainRow as unknown as Current);
+    if (ruled) return c.json({ error: ruled }, 400);
+  }
+
+  const { results: photos } = await c.env.DB.prepare(
+    "SELECT id, r2_key, thumb_key, orig_key FROM photos WHERE item_id = ? ORDER BY position, created_at",
+  )
+    .bind(from)
+    .all<{ id: string; r2_key: string; thumb_key: string; orig_key: string | null }>();
+  const moveKey = (k: string) =>
+    k.startsWith(`items/${from}/`) ? `items/${into}/` + k.slice(`items/${from}/`.length) : `items/${into}/` + k.split("/").pop();
+  const moves = photos.flatMap((p) => [p.r2_key, p.thumb_key, p.orig_key].filter((k): k is string => !!k).map((k) => [k, moveKey(k)]));
+  for (const [oldKey, newKey] of moves) {
+    const obj = await c.env.PHOTOS.get(oldKey);
+    if (!obj) continue; // a missing file stays missing; the row still moves
+    await c.env.PHOTOS.put(newKey, obj.body, { httpMetadata: obj.httpMetadata });
+  }
+
+  const db = c.env.DB;
+  const writes: D1PreparedStatement[] = [];
+  if (clean.cols.length)
+    writes.push(
+      db.prepare(`UPDATE items SET ${clean.cols.map((col) => `${col} = ?`).join(", ")}, updated_at = ${NOW_SQL} WHERE id = ?`)
+        .bind(...clean.vals, into),
+    );
+  else writes.push(db.prepare(`UPDATE items SET updated_at = ${NOW_SQL} WHERE id = ?`).bind(into));
+  photos.forEach((p, i) =>
+    writes.push(
+      db.prepare(
+        `UPDATE photos SET item_id = ?, r2_key = ?, thumb_key = ?, orig_key = ?,
+           position = (SELECT COALESCE(MAX(position), -1) + 1 FROM photos WHERE item_id = ?)
+         WHERE id = ?`,
+      ).bind(into, moveKey(p.r2_key), moveKey(p.thumb_key), p.orig_key ? moveKey(p.orig_key) : null, into, p.id),
+    ),
+  );
+  writes.push(
+    db.prepare(`UPDATE items SET duplicate_of = ?, merged_at = ${NOW_SQL}, updated_at = ${NOW_SQL} WHERE id = ?`).bind(into, from),
+    // Items that were merged into the duplicate earlier now point at main.
+    db.prepare("UPDATE items SET duplicate_of = ? WHERE duplicate_of = ?").bind(into, from),
+  );
+  await db.batch(writes);
+
+  const old = moves.map(([k]) => k);
+  for (let i = 0; i < old.length; i += 1000) await c.env.PHOTOS.delete(old.slice(i, i + 1000));
+  return c.json({ item: await loadItem(db, into), from, photos: photos.length });
 });
 
 // ---- photos ------------------------------------------------------------------
